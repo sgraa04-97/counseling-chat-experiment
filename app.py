@@ -33,7 +33,7 @@ if user_input:
     with st.chat_message("assistant"):
         with st.spinner("考えています…"):
             # 【1段階目】どの手法が適切か選ぶ
-            method_name = choose_method(user_input)
+            method_name, _ = choose_method(user_input, st.session_state.session_id)
             # 選ばれた手法の focus 文を取り出す
             focus = methods[method_name]
             # 【2段階目】その focus で返事を作る

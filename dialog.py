@@ -77,18 +77,48 @@ methods = {
 # 返答用の SYSTEM_PROMPT（<notes>/<reply> の出力形式を指示している）を使うと、手法名ではなく返答を書いてしまうため分けている
 CHOOSER_PROMPT = "あなたは、中学生・高校生の悩み相談に対して、ナラティブセラピーの手法を1つ選ぶ係です。指定された手法名だけを答えてください。"
 
-def choose_method(user_input):
+def _format_history(session_id):
+    # 手法選択用に、これまでの会話を「相談者：… / AI（手法）：…」の形に直す。直近の <notes> も返す
+    messages = _get_session_history(session_id).messages
+    used = _session_methods.get(session_id, [])
+    lines = []
+    latest_notes = None
+    ai_turn = 0
+    for msg in messages:
+        if msg.type == "human":
+            # get_response が方針を前置きしているので、「相談：」以降の本人の発言だけを取り出す
+            lines.append(f"相談者：{msg.content.split('相談：', 1)[-1].strip()}")
+        else:
+            notes, reply = split_output(msg.content)
+            method = used[ai_turn] if ai_turn < len(used) else "不明"
+            lines.append(f"AI（{method}）：{reply}")
+            latest_notes = notes or latest_notes
+            ai_turn += 1
+    return "\n".join(lines), latest_notes
+
+
+def choose_method(user_input, session_id):
+    """手法名と、既定値に倒れたかどうか（True なら AI の答えが読めず外在化にした）を返す"""
     method_names = "、".join(methods.keys())  # "外在化、再著述、..." という一覧を作る
     method_list = "\n".join(f"- {name}：{focus}" for name, focus in methods.items())  # 手法名と focus 文の一覧
+    history, latest_notes = _format_history(session_id)
+    turn = len(_session_methods.get(session_id, [])) + 1
 
     instruction = f"""次の相談に対して、ナラティブセラピーの6つの手法のうち、最も適したものを1つ選んでください。
+今回の発言だけでなく、これまでの会話の流れと、会話がどこまで進んでいるか（今回は{turn}ターン目）を踏まえて選んでください。
 
 手法の一覧：
 {method_list}
 
-重要：説明や理由は一切書かず、手法名（{method_names}）のうちどれか1つだけを答えてください。
+これまでの会話：
+{history or "（まだありません。今回が最初の発言です）"}
 
-相談：{user_input}"""
+直近の整理（相談者には見せていないメモ）：
+{latest_notes or "（まだありません）"}
+
+今回の相談者の発言：{user_input}
+
+重要：説明や理由は一切書かず、手法名（{method_names}）のうちどれか1つだけを答えてください。"""
 
     response = llm.invoke([
         ("system", CHOOSER_PROMPT),
@@ -97,12 +127,15 @@ def choose_method(user_input):
     answer = response.content.strip()  # AIの答え（前後の空白を掃除）
 
     # AIの答えが6つのどれかに一致すればそれを使う。しなければ警告を出して「外在化」を既定にする
-    if answer in methods:
-        return answer
-    print(f"[choose_method] 手法名として読めなかったので外在化にします: {answer[:50]!r}")
-    return "外在化"
+    fallback = answer not in methods
+    if fallback:
+        print(f"[choose_method] 手法名として読めなかったので外在化にします: {answer[:50]!r}")
+    method_name = "外在化" if fallback else answer
+    _session_methods.setdefault(session_id, []).append(method_name)
+    return method_name, fallback
 
 _session_histories: dict[str, InMemoryChatMessageHistory] = {}
+_session_methods: dict[str, list[str]] = {}  # セッションごとに、これまで選んだ手法名を順に記録する
 
 def _get_session_history(session_id: str) -> InMemoryChatMessageHistory:
     if session_id not in _session_histories:

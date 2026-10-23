@@ -56,12 +56,13 @@ def run_case(case, repeat_index):
     session_id = f"eval-{uuid.uuid4()}"
     turns = []
     for user_input in case["turns"]:
-        method_name = dialog.choose_method(user_input)
+        method_name, fallback = dialog.choose_method(user_input, session_id)
         raw = dialog.get_response(user_input, dialog.methods[method_name], session_id)
         notes, reply = dialog.split_output(raw)
         turns.append({
             "user": user_input,
             "method": method_name,
+            "method_fallback": fallback,
             "notes": notes,
             "reply": reply,
             "raw": raw,

@@ -54,10 +54,18 @@ def method_section(a_recs, b_recs):
     def count(recs):
         return Counter(t["method"] for r in recs.values() for t in r.get("turns", []))
 
+    def fallbacks(recs):
+        # method_fallback を記録する前のログでは「記録なし」とする
+        turns = [t for r in recs.values() for t in r.get("turns", [])]
+        if not any("method_fallback" in t for t in turns):
+            return "記録なし"
+        return sum(1 for t in turns if t.get("method_fallback"))
+
     a_count, b_count = count(a_recs), count(b_recs)
     lines = ["## 選ばれた手法の分布", "", "| 手法 | A | B |", "|---|---|---|"]
     for m in sorted(a_count.keys() | b_count.keys()):
         lines.append(f"| {m} | {a_count[m]} | {b_count[m]} |")
+    lines.append(f"| （うち既定値の外在化） | {fallbacks(a_recs)} | {fallbacks(b_recs)} |")
     lines.append("")
     return lines
 
