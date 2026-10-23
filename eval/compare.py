@@ -109,6 +109,7 @@ def summary_section(a_recs, b_recs, a_cfg, b_cfg):
         if mode == "simulated":
             ended = sum(r.get("end_reason") == "相談者が終了" for r in convs)
             s["相談者が自分で終えた会話"] = f"{ended} / {len(convs)}"
+            s["無視した[終了]（min_turns 前）"] = sum(r.get("ignored_ends", 0) for r in convs)
         return s
 
     def fmt(v):
