@@ -65,9 +65,7 @@ methods = {
     "外在化": externalizing,
     "再著述": reauthoring,
     "リメンバリング": remembering,
-    "定義的儀式": ceremony,
     "例外探し": unique_outcome,
-    "足場づくり": scaffolding,
 }
 
 # 手法選択専用の system メッセージ
@@ -101,7 +99,7 @@ def choose_method(user_input, session_id):
     history, latest_notes = _format_history(session_id)
     turn = len(_session_methods.get(session_id, [])) + 1
 
-    instruction = f"""次の相談に対して、ナラティブセラピーの6つの手法のうち、最も適したものを1つ選んでください。
+    instruction = f"""次の相談に対して、ナラティブセラピーの{len(methods)}つの手法のうち、最も適したものを1つ選んでください。
 今回の発言だけでなく、これまでの会話の流れと、会話がどこまで進んでいるか（今回は{turn}ターン目）を踏まえて選んでください。
 
 手法の一覧：
@@ -123,7 +121,7 @@ def choose_method(user_input, session_id):
     ])
     answer = response.content.strip()  # AIの答え（前後の空白を掃除）
 
-    # AIの答えが6つのどれかに一致すればそれを使う。しなければ警告を出して「外在化」を既定にする
+    # AIの答えが手法のどれかに一致すればそれを使う。しなければ警告を出して「外在化」を既定にする
     fallback = answer not in methods
     if fallback:
         print(f"[choose_method] 手法名として読めなかったので外在化にします: {answer[:50]!r}")
