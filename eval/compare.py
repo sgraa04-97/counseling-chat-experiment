@@ -11,8 +11,11 @@
 import argparse
 import difflib
 import json
+import re
 from collections import Counter
 from pathlib import Path
+
+from conditions import diff_conditions
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "logs"
@@ -26,6 +29,21 @@ def load_run(path):
 
 def quote(text):
     return "\n".join("> " + line for line in (text or "（なし）").splitlines())
+
+
+def conditions_section(a_name, a_cfg, b_name, b_cfg):
+    lines = ["## 変わった条件", ""]
+    if "fingerprint" not in a_cfg or "fingerprint" not in b_cfg:
+        return lines + ["*条件の記録がない古い実行を含むため、比べられません（下の「構成の違い」を見てください）*", ""]
+    changed, notes = diff_conditions(a_cfg["fingerprint"], b_cfg["fingerprint"])
+    if b_cfg.get("baseline") != a_name:
+        notes.append(f"B の基準は `{b_cfg.get('baseline')}` で、A と直接つながっていません")
+    lines += [f"- {c}" for c in changed] or ["- なし（同じ条件での再実行）"]
+    if len(changed) > 1:
+        lines.append(f"\n⚠️ 条件が {len(changed)} 個変わっています。差がどの条件によるものか切り分けられません")
+    lines += [f"\n注意: {n}" for n in notes]
+    lines.append("")
+    return lines
 
 
 def config_section(a_name, a_cfg, b_name, b_cfg):
@@ -70,6 +88,69 @@ def method_section(a_recs, b_recs):
     return lines
 
 
+def count_questions(text):
+    return len(re.findall(r"[？?]", text or ""))
+
+
+def summary_section(a_recs, b_recs, a_cfg, b_cfg):
+    """会話の中身が条件ごとに変わる相談者 LLM のケースでも比べられる、集計の数字"""
+    def stats(recs, mode):
+        convs = [r for r in recs.values() if r.get("mode", "scripted") == mode and "turns" in r]
+        replies = [t["reply"] for r in convs for t in r["turns"]]
+        if not convs:
+            return None
+        s = {
+            "会話数": len(convs),
+            "平均ターン数": sum(len(r["turns"]) for r in convs) / len(convs),
+            "返答1つあたりの「？」の数": sum(map(count_questions, replies)) / len(replies),
+            "問いが2つ以上の返答": f"{sum(count_questions(x) >= 2 for x in replies)} / {len(replies)}",
+            "返答の平均文字数": sum(len(x) for x in replies) / len(replies),
+        }
+        if mode == "simulated":
+            ended = sum(r.get("end_reason") == "相談者が終了" for r in convs)
+            s["相談者が自分で終えた会話"] = f"{ended} / {len(convs)}"
+        return s
+
+    def fmt(v):
+        return f"{v:.2f}" if isinstance(v, float) else str(v)
+
+    lines = ["## 集計", ""]
+    for mode, title in [("scripted", "台本ケース"), ("simulated", "相談者 LLM のケース")]:
+        a, b = stats(a_recs, mode), stats(b_recs, mode)
+        if not a and not b:
+            continue
+        lines += [f"### {title}", "", "| 指標 | A | B |", "|---|---|---|"]
+        for key in (a or b):
+            lines.append(f"| {key} | {fmt((a or {}).get(key, '-'))} | {fmt((b or {}).get(key, '-'))} |")
+        lines.append("")
+    lines += hidden_section(a_recs, b_recs, a_cfg, b_cfg)
+    return lines
+
+
+def revealed(rec, hidden):
+    # opening を除いた相談者の発言（終わりの一言も含む）に、keywords のどれかが出たか
+    said = " ".join([t["user"] for t in rec["turns"][1:]] + [rec.get("closing") or ""])
+    return any(k in said for k in hidden["keywords"])
+
+
+def hidden_section(a_recs, b_recs, a_cfg, b_cfg):
+    cases = {c["id"]: c for cfg in (a_cfg, b_cfg) for c in cfg.get("cases", []) if c.get("hidden")}
+    if not cases:
+        return []
+    lines = ["### 隠れた話を引き出せた会話の数", "",
+             "相談者の発言に keywords のどれかが出た会話の数（部分一致なので目安）", "",
+             "| ケース | 隠れた話 | A | B |", "|---|---|---|---|"]
+    for case_id, case in sorted(cases.items()):
+        for h in case["hidden"]:
+            cells = []
+            for recs in (a_recs, b_recs):
+                convs = [r for (cid, _), r in recs.items() if cid == case_id and "turns" in r]
+                cells.append(f"{sum(revealed(r, h) for r in convs)} / {len(convs)}" if convs else "-")
+            lines.append(f"| {case_id} | {h['text']} | {cells[0]} | {cells[1]} |")
+    lines.append("")
+    return lines
+
+
 def conversation_section(a_recs, b_recs):
     lines = ["## 会話ごとの比較", ""]
     for key in sorted(a_recs.keys() | b_recs.keys()):
@@ -86,14 +167,18 @@ def conversation_section(a_recs, b_recs):
         for i in range(max(len(a_turns), len(b_turns))):
             a = a_turns[i] if i < len(a_turns) else {}
             b = b_turns[i] if i < len(b_turns) else {}
+            lines.append(f"#### ターン {i + 1}")
+            # 相談者 LLM のケースでは A と B で相談者の発言が分かれるので、そのときは別々に出す
+            if a.get("user") == b.get("user") or not a or not b:
+                lines += [f"**相談者**: {a.get('user') or b.get('user')}", ""]
+                a_user = b_user = []
+            else:
+                a_user, b_user = [f"相談者: {a['user']}", ""], [f"相談者: {b['user']}", ""]
             lines += [
-                f"#### ターン {i + 1}",
-                f"**相談者**: {a.get('user') or b.get('user')}",
-                "",
-                f"**A**（{a.get('method', '-')}）",
+                f"**A**（{a.get('method', '-')}）", *a_user,
                 quote(a.get("reply")),
                 "",
-                f"**B**（{b.get('method', '-')}）",
+                f"**B**（{b.get('method', '-')}）", *b_user,
                 quote(b.get("reply")),
                 "",
             ]
@@ -106,6 +191,10 @@ def conversation_section(a_recs, b_recs):
                     "</details>",
                     "",
                 ]
+        for side, rec in [("A", a_recs.get(key)), ("B", b_recs.get(key))]:
+            if rec and rec.get("end_reason"):
+                closing = f"（終わりの一言: {rec['closing']}）" if rec.get("closing") else ""
+                lines += [f"*{side} の終わり方: {rec['end_reason']}{closing}*", ""]
     return lines
 
 
@@ -130,6 +219,9 @@ def show_run(path):
             ]
             if t.get("notes"):
                 lines += ["<details><summary>notes</summary>", "", "```", t["notes"], "```", "</details>", ""]
+        if rec.get("end_reason"):
+            closing = f"（終わりの一言: {rec['closing']}）" if rec.get("closing") else ""
+            lines += [f"*終わり方: {rec['end_reason']}{closing}*", ""]
 
     out = LOGS / f"show_{path.name}.md"
     out.write_text("\n".join(lines))
@@ -157,8 +249,10 @@ def main():
     b_cfg, b_recs = load_run(b_path)
 
     lines = [f"# 比較: A = `{a_path.name}` / B = `{b_path.name}`", ""]
+    lines += conditions_section(a_path.name, a_cfg, b_path.name, b_cfg)
     lines += config_section(a_path.name, a_cfg, b_path.name, b_cfg)
     lines += method_section(a_recs, b_recs)
+    lines += summary_section(a_recs, b_recs, a_cfg, b_cfg)
     lines += conversation_section(a_recs, b_recs)
 
     out = LOGS / f"compare_{a_path.name}__{b_path.name}.md"
