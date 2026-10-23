@@ -1,4 +1,5 @@
 import os
+import re
 
 from dotenv import load_dotenv
 from langchain_core.chat_history import InMemoryChatMessageHistory
@@ -72,28 +73,34 @@ methods = {
     "足場づくり": scaffolding,
 }
 
+# 手法選択専用の system メッセージ
+# 返答用の SYSTEM_PROMPT（<notes>/<reply> の出力形式を指示している）を使うと、手法名ではなく返答を書いてしまうため分けている
+CHOOSER_PROMPT = "あなたは、中学生・高校生の悩み相談に対して、ナラティブセラピーの手法を1つ選ぶ係です。指定された手法名だけを答えてください。"
+
 def choose_method(user_input):
     method_names = "、".join(methods.keys())  # "外在化、再著述、..." という一覧を作る
+    method_list = "\n".join(f"- {name}：{focus}" for name, focus in methods.items())  # 手法名と focus 文の一覧
 
     instruction = f"""次の相談に対して、ナラティブセラピーの6つの手法のうち、最も適したものを1つ選んでください。
 
-手法の一覧：{method_names}
+手法の一覧：
+{method_list}
 
-重要：説明や理由は一切書かず、上記のうちどれか1つの単語だけを答えてください。
+重要：説明や理由は一切書かず、手法名（{method_names}）のうちどれか1つだけを答えてください。
 
 相談：{user_input}"""
 
     response = llm.invoke([
-        ("system", SYSTEM_PROMPT),
+        ("system", CHOOSER_PROMPT),
         ("human", instruction),
     ])
     answer = response.content.strip()  # AIの答え（前後の空白を掃除）
 
-    # AIの答えが6つのどれかに一致すればそれを使う。しなければ「外在化」を既定にする
+    # AIの答えが6つのどれかに一致すればそれを使う。しなければ警告を出して「外在化」を既定にする
     if answer in methods:
         return answer
-    else:
-        return "外在化"
+    print(f"[choose_method] 手法名として読めなかったので外在化にします: {answer[:50]!r}")
+    return "外在化"
 
 _session_histories: dict[str, InMemoryChatMessageHistory] = {}
 
@@ -126,5 +133,15 @@ def get_response(user_input, focus, session_id):
         config={"configurable": {"session_id": session_id}},
     )
     return response.content
+
+
+def split_output(raw):
+    # <notes>（相談者には見せない整理）と <reply>（返答本文）を分けて取り出す。タグが無ければ全文を reply とみなす
+    notes = re.search(r"<notes>(.*?)</notes>", raw, re.S)
+    reply = re.search(r"<reply>(.*?)(?:</reply>|$)", raw, re.S)
+    return (
+        notes.group(1).strip() if notes else None,
+        reply.group(1).strip() if reply else raw.strip(),
+    )
 
 

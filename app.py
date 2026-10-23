@@ -2,7 +2,7 @@
 import uuid
 
 import streamlit as st
-from dialog import choose_method, get_response, methods
+from dialog import choose_method, get_response, methods, split_output
 
 st.title("カウンセリングチャット")
 
@@ -37,7 +37,9 @@ if user_input:
             # 選ばれた手法の focus 文を取り出す
             focus = methods[method_name]
             # 【2段階目】その focus で返事を作る
-            reply = get_response(user_input, focus, st.session_state.session_id)
+            raw = get_response(user_input, focus, st.session_state.session_id)
+            # 画面には <reply> の中身だけを出す（<notes> は相談者に見せない）
+            _, reply = split_output(raw)
 
         st.caption(f"今回の手法：{method_name}")  # どの手法を選んだかを小さく表示
         st.write(reply)

@@ -13,7 +13,6 @@
 import argparse
 import hashlib
 import json
-import re
 import subprocess
 import sys
 import uuid
@@ -35,16 +34,6 @@ def git(*args):
 
 def sha(text):
     return hashlib.sha256(text.encode()).hexdigest()[:12]
-
-
-def split_output(raw):
-    # <notes> と <reply> を分けて取り出す。タグが無ければ全文を reply とみなす
-    notes = re.search(r"<notes>(.*?)</notes>", raw, re.S)
-    reply = re.search(r"<reply>(.*?)(?:</reply>|$)", raw, re.S)
-    return (
-        notes.group(1).strip() if notes else None,
-        reply.group(1).strip() if reply else raw.strip(),
-    )
 
 
 def collect_config(label):
@@ -69,7 +58,7 @@ def run_case(case, repeat_index):
     for user_input in case["turns"]:
         method_name = dialog.choose_method(user_input)
         raw = dialog.get_response(user_input, dialog.methods[method_name], session_id)
-        notes, reply = split_output(raw)
+        notes, reply = dialog.split_output(raw)
         turns.append({
             "user": user_input,
             "method": method_name,
