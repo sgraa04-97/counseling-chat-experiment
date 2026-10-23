@@ -10,7 +10,8 @@ from langchain_openai import ChatOpenAI
 load_dotenv()
 llm = ChatOpenAI(
     model="gemini-3.5-flash-lite",
-    base_url=os.environ["LITELLM_BASE_URL"],  
+    temperature=0,  # 条件を比べやすくするため固定する（0 でも出力が毎回同じになるとは限らない）
+    base_url=os.environ["LITELLM_BASE_URL"],
     api_key=os.environ["LITELLM_API_KEY"],
 )
 
@@ -72,6 +73,23 @@ methods = {
 # 返答用の SYSTEM_PROMPT（<notes>/<reply> の出力形式を指示している）を使うと、手法名ではなく返答を書いてしまうため分けている
 CHOOSER_PROMPT = "あなたは、中学生・高校生の悩み相談に対して、ナラティブセラピーの手法を1つ選ぶ係です。指定された手法名だけを答えてください。"
 
+# 手法選択の指示文。{} の部分は choose_method が埋める（評価ログに記録するため定数にしている）
+CHOOSER_TEMPLATE = """次の相談に対して、ナラティブセラピーの{n}つの手法のうち、最も適したものを1つ選んでください。
+今回の発言だけでなく、これまでの会話の流れと、会話がどこまで進んでいるか（今回は{turn}ターン目）を踏まえて選んでください。
+
+手法の一覧：
+{method_list}
+
+これまでの会話：
+{history}
+
+直近の整理（相談者には見せていないメモ）：
+{latest_notes}
+
+今回の相談者の発言：{user_input}
+
+重要：説明や理由は一切書かず、手法名（{method_names}）のうちどれか1つだけを答えてください。"""
+
 def _format_history(session_id):
     # 手法選択用に、これまでの会話を「相談者：… / AI（手法）：…」の形に直す。直近の <notes> も返す
     messages = _get_session_history(session_id).messages
@@ -99,21 +117,15 @@ def choose_method(user_input, session_id):
     history, latest_notes = _format_history(session_id)
     turn = len(_session_methods.get(session_id, [])) + 1
 
-    instruction = f"""次の相談に対して、ナラティブセラピーの{len(methods)}つの手法のうち、最も適したものを1つ選んでください。
-今回の発言だけでなく、これまでの会話の流れと、会話がどこまで進んでいるか（今回は{turn}ターン目）を踏まえて選んでください。
-
-手法の一覧：
-{method_list}
-
-これまでの会話：
-{history or "（まだありません。今回が最初の発言です）"}
-
-直近の整理（相談者には見せていないメモ）：
-{latest_notes or "（まだありません）"}
-
-今回の相談者の発言：{user_input}
-
-重要：説明や理由は一切書かず、手法名（{method_names}）のうちどれか1つだけを答えてください。"""
+    instruction = CHOOSER_TEMPLATE.format(
+        n=len(methods),
+        turn=turn,
+        method_list=method_list,
+        history=history or "（まだありません。今回が最初の発言です）",
+        latest_notes=latest_notes or "（まだありません）",
+        user_input=user_input,
+        method_names=method_names,
+    )
 
     response = llm.invoke([
         ("system", CHOOSER_PROMPT),
