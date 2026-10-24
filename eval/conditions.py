@@ -10,7 +10,7 @@ import json
 
 # コードの hash から外すモジュール直下の名前（プロンプトや設定は別の条件として数えるため）
 PROMPT_NAMES = {
-    "SYSTEM_PROMPT", "CHOOSER_PROMPT", "CHOOSER_TEMPLATE", "methods", "llm",
+    "SYSTEM_PROMPT", "RECORDER_PROMPT", "RECORDER_TEMPLATE", "CHOOSER_PROMPT", "CHOOSER_TEMPLATE", "methods", "llm",
     "SIM_PROMPT", "SIM_MODEL", "SIM_TEMPERATURE", "sim_llm",
 }
 
@@ -57,6 +57,9 @@ def fingerprint(config):
         "sim_prompt": sha(config["simulator"]["prompt"]),
         "code": sha(json.dumps(config["code_hashes"], sort_keys=True)),
     }
+    # 記録係が無かった頃の実行には無い条件（両方にある条件だけ比べるので、そのときは数えない）
+    if "recorder_prompt" in config:
+        fp["recorder_prompt"] = sha(config["recorder_prompt"] + config["recorder_template"])
     for name, focus in config["methods"].items():
         fp[f"method:{name}"] = sha(focus)
     for case in config["cases"]:

@@ -183,12 +183,14 @@ def conversation_section(a_recs, b_recs):
                 quote(b.get("reply")),
                 "",
             ]
-            if a.get("notes") or b.get("notes"):
+            # 記録係が無かった頃の実行では、代わりに notes を出す
+            a_rec, b_rec = a.get("record") or a.get("notes"), b.get("record") or b.get("notes")
+            if a_rec or b_rec:
                 lines += [
-                    "<details><summary>notes</summary>",
+                    "<details><summary>記録</summary>",
                     "",
-                    "A:", "```", a.get("notes") or "（なし）", "```",
-                    "B:", "```", b.get("notes") or "（なし）", "```",
+                    "A:", "```", a_rec or "（なし）", "```",
+                    "B:", "```", b_rec or "（なし）", "```",
                     "</details>",
                     "",
                 ]
@@ -218,8 +220,9 @@ def show_run(path):
                 quote(t["reply"]),
                 "",
             ]
-            if t.get("notes"):
-                lines += ["<details><summary>notes</summary>", "", "```", t["notes"], "```", "</details>", ""]
+            record = t.get("record") or t.get("notes")  # 記録係が無かった頃の実行では notes
+            if record:
+                lines += ["<details><summary>記録</summary>", "", "```", record, "```", "</details>", ""]
         if rec.get("end_reason"):
             closing = f"（終わりの一言: {rec['closing']}）" if rec.get("closing") else ""
             lines += [f"*終わり方: {rec['end_reason']}{closing}*", ""]

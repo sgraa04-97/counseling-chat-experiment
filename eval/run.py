@@ -49,6 +49,8 @@ def collect_config(label, cases):
         "model": dialog.llm.model_name,
         "temperature": dialog.llm.temperature,
         "system_prompt": dialog.SYSTEM_PROMPT,
+        "recorder_prompt": dialog.RECORDER_PROMPT,
+        "recorder_template": dialog.RECORDER_TEMPLATE,
         "chooser_prompt": dialog.CHOOSER_PROMPT,
         "chooser_template": dialog.CHOOSER_TEMPLATE,
         "methods": dialog.methods,

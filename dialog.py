@@ -1,5 +1,4 @@
 import os
-import re
 
 from dotenv import load_dotenv
 from langchain_core.chat_history import InMemoryChatMessageHistory
@@ -45,16 +44,8 @@ SYSTEM_PROMPT = """
 #収束要件
 会話はおおよそ10ターンで終わるように収束させてください
 
-## 物語の把握
-返答の前に、これまでの会話全体から次を整理する（相談者には見せない）。
-<notes>
-- 問題の呼び名：相談者が使った言葉で
-- 語られた場面：いつ・どこで・誰と
-- 登場人物：名前や関係
-- 例外の出来事：問題がうまく働かなかった場面
-- まだ聞いていない話題：前に出たが掘っていないこと
-</notes>
-その後に<reply>で返答を書く。"""
+# 出力
+相談者への返答の本文だけを書く。記録係の記録は参考にするだけで、返答には書き写さない。"""
 
 
 externalizing = "問題を本人の外にあるものとして扱い、その問題に本人が名前をつけられるように問いかけてください。解釈や決めつけはせず、本人の言葉を待ってください。"
@@ -69,8 +60,31 @@ methods = {
     "例外探し": unique_outcome,
 }
 
-# 手法選択専用の system メッセージ
-# 返答用の SYSTEM_PROMPT（<notes>/<reply> の出力形式を指示している）を使うと、手法名ではなく返答を書いてしまうため分けている
+# 記録係の system メッセージと指示文。{} の部分は update_record が埋める
+RECORDER_PROMPT = "あなたは、中学生・高校生の悩み相談の会話を記録する係です。指定された項目の記録だけを書いてください。相談者への返答は書かないでください。"
+
+RECORDER_TEMPLATE = """これまでの会話と今回の相談者の発言をもとに、前回の記録を更新してください。
+前回の記録のうち今も正しいことは残し、新しくわかったことを書き足してください。
+
+記録する項目：
+- 問題の呼び名：相談者が使った言葉で
+- 語られた場面：いつ・どこで・誰と
+- 登場人物：名前や関係
+- 例外の出来事：問題がうまく働かなかった場面
+- まだ聞いていない話題：前に出たが掘っていないこと
+
+前回の記録：
+{record}
+
+これまでの会話：
+{history}
+
+今回の相談者の発言：{user_input}
+
+重要：上の5項目の記録だけを書き、説明や返答は書かないでください。わからない項目は「なし」と書いてください。"""
+
+# 方針係（手法選択）専用の system メッセージ
+# 発話係の SYSTEM_PROMPT を使うと、手法名ではなく返答を書いてしまうため分けている
 CHOOSER_PROMPT = "あなたは、中学生・高校生の悩み相談に対して、ナラティブセラピーの手法を1つ選ぶ係です。指定された手法名だけを答えてください。"
 
 # 手法選択の指示文。{} の部分は choose_method が埋める（評価ログに記録するため定数にしている）
@@ -83,38 +97,51 @@ CHOOSER_TEMPLATE = """次の相談に対して、ナラティブセラピーの{
 これまでの会話：
 {history}
 
-直近の整理（相談者には見せていないメモ）：
-{latest_notes}
+記録係の記録（相談者には見せていないメモ）：
+{record}
 
 今回の相談者の発言：{user_input}
 
 重要：説明や理由は一切書かず、手法名（{method_names}）のうちどれか1つだけを答えてください。"""
 
 def _format_history(session_id):
-    # 手法選択用に、これまでの会話を「相談者：… / AI（手法）：…」の形に直す。直近の <notes> も返す
+    # 記録係・方針係用に、これまでの会話を「相談者：… / AI（手法）：…」の形に直す
     messages = _get_session_history(session_id).messages
     used = _session_methods.get(session_id, [])
     lines = []
-    latest_notes = None
     ai_turn = 0
     for msg in messages:
         if msg.type == "human":
             # get_response が方針を前置きしているので、「相談：」以降の本人の発言だけを取り出す
             lines.append(f"相談者：{msg.content.split('相談：', 1)[-1].strip()}")
         else:
-            notes, reply = split_output(msg.content)
             method = used[ai_turn] if ai_turn < len(used) else "不明"
-            lines.append(f"AI（{method}）：{reply}")
-            latest_notes = notes or latest_notes
+            lines.append(f"AI（{method}）：{msg.content}")
             ai_turn += 1
-    return "\n".join(lines), latest_notes
+    return "\n".join(lines)
 
 
-def choose_method(user_input, session_id):
-    """手法名と、既定値に倒れたかどうか（True なら AI の答えが読めず外在化にした）を返す"""
+def update_record(user_input, session_id):
+    """【記録係】前回の記録に今回の発言までを反映した記録を返す（セッションごとに保存する）"""
+    instruction = RECORDER_TEMPLATE.format(
+        record=_session_records.get(session_id) or "（まだありません）",
+        history=_format_history(session_id) or "（まだありません。今回が最初の発言です）",
+        user_input=user_input,
+    )
+    response = llm.invoke([
+        ("system", RECORDER_PROMPT),
+        ("human", instruction),
+    ])
+    record = response.content.strip()
+    _session_records[session_id] = record
+    return record
+
+
+def choose_method(user_input, record, session_id):
+    """【方針係】手法名と、既定値に倒れたかどうか（True なら AI の答えが読めず外在化にした）を返す"""
     method_names = "、".join(methods.keys())  # "外在化、再著述、..." という一覧を作る
     method_list = "\n".join(f"- {name}：{focus}" for name, focus in methods.items())  # 手法名と focus 文の一覧
-    history, latest_notes = _format_history(session_id)
+    history = _format_history(session_id)
     turn = len(_session_methods.get(session_id, [])) + 1
 
     instruction = CHOOSER_TEMPLATE.format(
@@ -122,7 +149,7 @@ def choose_method(user_input, session_id):
         turn=turn,
         method_list=method_list,
         history=history or "（まだありません。今回が最初の発言です）",
-        latest_notes=latest_notes or "（まだありません）",
+        record=record,
         user_input=user_input,
         method_names=method_names,
     )
@@ -143,6 +170,7 @@ def choose_method(user_input, session_id):
 
 _session_histories: dict[str, InMemoryChatMessageHistory] = {}
 _session_methods: dict[str, list[str]] = {}  # セッションごとに、これまで選んだ手法名を順に記録する
+_session_records: dict[str, str] = {}  # セッションごとに、記録係の最新の記録を持つ
 
 def _get_session_history(session_id: str) -> InMemoryChatMessageHistory:
     if session_id not in _session_histories:
@@ -152,7 +180,8 @@ def _get_session_history(session_id: str) -> InMemoryChatMessageHistory:
 response_prompt = ChatPromptTemplate.from_messages([
     ("system", SYSTEM_PROMPT),
     MessagesPlaceholder("history"),
-    ("human", "{input}"),
+    # 履歴に保存されるのは {input} だけなので、記録はこの回の呼び出しにだけ添えられる
+    ("human", "記録係の記録（相談者には見せない）：\n{record}\n\n{input}"),
 ])
 
 response_chain_with_history = RunnableWithMessageHistory(
@@ -162,26 +191,16 @@ response_chain_with_history = RunnableWithMessageHistory(
     history_messages_key="history",
 )
 
-def get_response(user_input, focus, session_id):
+def get_response(user_input, focus, record, session_id):
+    """【発話係】方針（focus 文）と記録を踏まえた返答本文を返す"""
     prompt = f"""
     次の方針で応じてください：
     {focus}
     相談：{user_input}"""
 
     response = response_chain_with_history.invoke(
-        {"input": prompt},
+        {"input": prompt, "record": record},
         config={"configurable": {"session_id": session_id}},
     )
-    return response.content
-
-
-def split_output(raw):
-    # <notes>（相談者には見せない整理）と <reply>（返答本文）を分けて取り出す。タグが無ければ全文を reply とみなす
-    notes = re.search(r"<notes>(.*?)</notes>", raw, re.S)
-    reply = re.search(r"<reply>(.*?)(?:</reply>|$)", raw, re.S)
-    return (
-        notes.group(1).strip() if notes else None,
-        reply.group(1).strip() if reply else raw.strip(),
-    )
-
+    return response.content.strip()
 

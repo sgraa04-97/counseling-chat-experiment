@@ -2,7 +2,7 @@
 import uuid
 
 import streamlit as st
-from dialog import choose_method, get_response, methods, split_output
+from dialog import choose_method, get_response, methods, update_record
 
 st.title("カウンセリングチャット")
 
@@ -32,14 +32,14 @@ if user_input:
     # AIに返事を作ってもらう
     with st.chat_message("assistant"):
         with st.spinner("考えています…"):
-            # 【1段階目】どの手法が適切か選ぶ
-            method_name, _ = choose_method(user_input, st.session_state.session_id)
+            # 【1段階目】記録係：これまでの会話を記録にまとめる（相談者には見せない）
+            record = update_record(user_input, st.session_state.session_id)
+            # 【2段階目】方針係：どの手法が適切か選ぶ
+            method_name, _ = choose_method(user_input, record, st.session_state.session_id)
             # 選ばれた手法の focus 文を取り出す
             focus = methods[method_name]
-            # 【2段階目】その focus で返事を作る
-            raw = get_response(user_input, focus, st.session_state.session_id)
-            # 画面には <reply> の中身だけを出す（<notes> は相談者に見せない）
-            _, reply = split_output(raw)
+            # 【3段階目】発話係：その focus と記録で返事を作る
+            reply = get_response(user_input, focus, record, st.session_state.session_id)
 
         st.caption(f"今回の手法：{method_name}")  # どの手法を選んだかを小さく表示
         st.write(reply)
