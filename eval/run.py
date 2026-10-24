@@ -2,7 +2,7 @@
 
 使い方:
     uv run python eval/run.py --label "収束要件を追加"
-    uv run python eval/run.py --repeat 3 --case friend_conflict
+    uv run python eval/run.py --repeat 3 --case friend_conflict_sim
 
 実行前に、基準の実行（既定は直近の実行）と条件を比べ、変わった条件が2つ以上なら止める。
 
