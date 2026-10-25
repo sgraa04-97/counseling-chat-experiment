@@ -152,6 +152,13 @@ def hidden_section(a_recs, b_recs, a_cfg, b_cfg):
     return lines
 
 
+def plan_label(turn):
+    # 方向性を記録する前のログでは手法名だけを出す
+    if turn.get("direction"):
+        return f"方向性：{turn['direction']} ／ 手法：{turn['method']}"
+    return turn.get("method", "-")
+
+
 def conversation_section(a_recs, b_recs):
     lines = ["## 会話ごとの比較", ""]
     for key in sorted(a_recs.keys() | b_recs.keys()):
@@ -176,10 +183,10 @@ def conversation_section(a_recs, b_recs):
             else:
                 a_user, b_user = [f"相談者: {a['user']}", ""], [f"相談者: {b['user']}", ""]
             lines += [
-                f"**A**（{a.get('method', '-')}）", *a_user,
+                f"**A**（{plan_label(a)}）", *a_user,
                 quote(a.get("reply")),
                 "",
-                f"**B**（{b.get('method', '-')}）", *b_user,
+                f"**B**（{plan_label(b)}）", *b_user,
                 quote(b.get("reply")),
                 "",
             ]
@@ -214,7 +221,7 @@ def show_run(path):
             lines += [f"*エラー: `{rec['error']}`*", ""]
         for i, t in enumerate(rec.get("turns", [])):
             lines += [
-                f"### ターン {i + 1}（{t['method']}）",
+                f"### ターン {i + 1}（{plan_label(t)}）",
                 f"**相談者**: {t['user']}",
                 "",
                 quote(t["reply"]),

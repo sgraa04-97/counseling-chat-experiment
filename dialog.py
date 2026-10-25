@@ -1,4 +1,5 @@
 import os
+import re
 
 from dotenv import load_dotenv
 from langchain_core.chat_history import InMemoryChatMessageHistory
@@ -83,18 +84,23 @@ RECORDER_TEMPLATE = """これまでの会話と今回の相談者の発言をも
 
 重要：上の5項目の記録だけを書き、説明や返答は書かないでください。わからない項目は「なし」と書いてください。"""
 
-# 方針係（手法選択）専用の system メッセージ
-# 発話係の SYSTEM_PROMPT を使うと、手法名ではなく返答を書いてしまうため分けている
-CHOOSER_PROMPT = "あなたは、中学生・高校生の悩み相談に対して、ナラティブセラピーの手法を1つ選ぶ係です。指定された手法名だけを答えてください。"
+# 方針係専用の system メッセージ
+# 発話係の SYSTEM_PROMPT を使うと、方針ではなく返答を書いてしまうため分けている
+CHOOSER_PROMPT = "あなたは、中学生・高校生の悩み相談で、会話をこれからどの方向へ進めるかを決める係です。まず会話の方向性を決め、その方向性を実現する手段として、ナラティブセラピーの手法を1つ選びます。指定された2行だけを答え、相談者への返答は書かないでください。"
 
-# 手法選択の指示文。{} の部分は choose_method が埋める（評価ログに記録するため定数にしている）
-CHOOSER_TEMPLATE = """次の相談に対して、ナラティブセラピーの{n}つの手法のうち、最も適したものを1つ選んでください。
-今回の発言だけでなく、これまでの会話の流れと、会話がどこまで進んでいるか（今回は{turn}ターン目）を踏まえて選んでください。
+# 方針係の指示文。{} の部分は choose_direction が埋める（評価ログに記録するため定数にしている）
+CHOOSER_TEMPLATE = """これまでの会話と今回の相談者の発言をもとに、この会話をこれからどの方向へ進めるかを決めてください。
+会話がどこまで進んでいるか（今回は{turn}ターン目、おおよそ10ターンで終わる想定）も踏まえてください。
+
+1. 方向性：この先の会話で、相談者の語りのどこに注目し、何を一緒に探っていくかを1文で書いてください。
+   - 相談者の語りから決め、相談者をあらかじめ決めた結論へ導くものにはしないでください。
+   - 前回までの方向性を続けるか変えるかは、会話の流れから判断してください。
+2. 手法：その方向性を実現する手段として、最も適した手法を次の{n}つから1つ選んでください。
 
 手法の一覧：
 {method_list}
 
-これまでの会話：
+これまでの会話（AI の発言には、そのときの方向性と手法を添えています）：
 {history}
 
 記録係の記録（相談者には見せていないメモ）：
@@ -102,12 +108,14 @@ CHOOSER_TEMPLATE = """次の相談に対して、ナラティブセラピーの{
 
 今回の相談者の発言：{user_input}
 
-重要：説明や理由は一切書かず、手法名（{method_names}）のうちどれか1つだけを答えてください。"""
+重要：次の2行だけを書き、説明や理由は書かないでください。
+方向性：（1文）
+手法：（{method_names} のうちどれか1つ）"""
 
 def _format_history(session_id):
-    # 記録係・方針係用に、これまでの会話を「相談者：… / AI（手法）：…」の形に直す
+    # 記録係・方針係用に、これまでの会話を「相談者：… / AI（方向性：… / 手法：…）：…」の形に直す
     messages = _get_session_history(session_id).messages
-    used = _session_methods.get(session_id, [])
+    plans = _session_plans.get(session_id, [])
     lines = []
     ai_turn = 0
     for msg in messages:
@@ -115,8 +123,8 @@ def _format_history(session_id):
             # get_response が方針を前置きしているので、「相談：」以降の本人の発言だけを取り出す
             lines.append(f"相談者：{msg.content.split('相談：', 1)[-1].strip()}")
         else:
-            method = used[ai_turn] if ai_turn < len(used) else "不明"
-            lines.append(f"AI（{method}）：{msg.content}")
+            direction, method = plans[ai_turn] if ai_turn < len(plans) else ("不明", "不明")
+            lines.append(f"AI（方向性：{direction} / 手法：{method}）：{msg.content}")
             ai_turn += 1
     return "\n".join(lines)
 
@@ -137,12 +145,19 @@ def update_record(user_input, session_id):
     return record
 
 
-def choose_method(user_input, record, session_id):
-    """【方針係】手法名と、既定値に倒れたかどうか（True なら AI の答えが読めず外在化にした）を返す"""
+def _read_line(answer, label):
+    # 「方向性：…」「手法：…」の行から中身を取り出す。見つからなければ空文字
+    match = re.search(rf"^\W*{label}\W*[:：](.*)$", answer, re.MULTILINE)
+    return match.group(1).strip(" 　「」『』*") if match else ""
+
+
+def choose_direction(user_input, record, session_id):
+    """【方針係】会話の方向性、その手段となる手法名、既定値に倒れたかどうか
+    （True なら手法名が読めず外在化にした）を返す"""
     method_names = "、".join(methods.keys())  # "外在化、再著述、..." という一覧を作る
     method_list = "\n".join(f"- {name}：{focus}" for name, focus in methods.items())  # 手法名と focus 文の一覧
     history = _format_history(session_id)
-    turn = len(_session_methods.get(session_id, [])) + 1
+    turn = len(_session_plans.get(session_id, [])) + 1
 
     instruction = CHOOSER_TEMPLATE.format(
         n=len(methods),
@@ -160,16 +175,21 @@ def choose_method(user_input, record, session_id):
     ])
     answer = response.content.strip()  # AIの答え（前後の空白を掃除）
 
-    # AIの答えが手法のどれかに一致すればそれを使う。しなければ警告を出して「外在化」を既定にする
-    fallback = answer not in methods
+    # 方向性が読めなければ警告だけ出し、発話係には手法だけを渡す
+    direction = _read_line(answer, "方向性")
+    if not direction:
+        print(f"[choose_direction] 方向性が読めませんでした: {answer[:80]!r}")
+    # 手法名が手法のどれかに一致すればそれを使う。しなければ警告を出して「外在化」を既定にする
+    method_name = _read_line(answer, "手法")
+    fallback = method_name not in methods
     if fallback:
-        print(f"[choose_method] 手法名として読めなかったので外在化にします: {answer[:50]!r}")
-    method_name = "外在化" if fallback else answer
-    _session_methods.setdefault(session_id, []).append(method_name)
-    return method_name, fallback
+        print(f"[choose_direction] 手法名として読めなかったので外在化にします: {answer[:80]!r}")
+        method_name = "外在化"
+    _session_plans.setdefault(session_id, []).append((direction, method_name))
+    return direction, method_name, fallback
 
 _session_histories: dict[str, InMemoryChatMessageHistory] = {}
-_session_methods: dict[str, list[str]] = {}  # セッションごとに、これまで選んだ手法名を順に記録する
+_session_plans: dict[str, list[tuple[str, str]]] = {}  # セッションごとに、これまでの（方向性, 手法名）を順に記録する
 _session_records: dict[str, str] = {}  # セッションごとに、記録係の最新の記録を持つ
 
 def _get_session_history(session_id: str) -> InMemoryChatMessageHistory:
@@ -191,11 +211,12 @@ response_chain_with_history = RunnableWithMessageHistory(
     history_messages_key="history",
 )
 
-def get_response(user_input, focus, record, session_id):
-    """【発話係】方針（focus 文）と記録を踏まえた返答本文を返す"""
+def get_response(user_input, direction, focus, record, session_id):
+    """【発話係】方針係の方向性と、その手段となる手法（focus 文）と記録を踏まえた返答本文を返す"""
+    direction_line = f"会話の方向性：{direction}\n" if direction else ""
     prompt = f"""
     次の方針で応じてください：
-    {focus}
+    {direction_line}その方向性へ進めるための手段：{focus}
     相談：{user_input}"""
 
     response = response_chain_with_history.invoke(
