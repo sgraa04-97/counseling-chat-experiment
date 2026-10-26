@@ -46,7 +46,7 @@ SYSTEM_PROMPT = """
 会話はおおよそ10ターンで終わるように収束させてください
 
 # 出力
-相談者への返答の本文だけを書く。記録係の記録は参考にするだけで、返答には書き写さない。"""
+相談者への返答の本文だけを書く。方針は参考にするだけで、返答には書き写さない。"""
 
 
 externalizing = "問題を本人の外にあるものとして扱い、その問題に本人が名前をつけられるように問いかけてください。解釈や決めつけはせず、本人の言葉を待ってください。"
@@ -62,109 +62,93 @@ methods = {
 }
 
 # 記録係の system メッセージと指示文。{} の部分は update_record が埋める
-RECORDER_PROMPT = "あなたは、中学生・高校生の悩み相談の会話を記録する係です。指定された項目の記録だけを書いてください。相談者への返答は書かないでください。"
+RECORDER_PROMPT = "あなたは、中学生・高校生の悩み相談で、方針係が決めた方針を記録する係です。指定された項目の記録だけを書いてください。相談者への返答は書かないでください。"
 
-RECORDER_TEMPLATE = """これまでの会話と今回の相談者の発言をもとに、前回の記録を更新してください。
-前回の記録のうち今も正しいことは残し、新しくわかったことを書き足してください。
+RECORDER_TEMPLATE = """前回の記録に、今回方針係が決めた方針を反映して、記録を更新してください。
+前回の記録のうち今も正しいことは残し、今回の分を書き足してください。
 
 記録する項目：
-- 問題の呼び名：相談者が使った言葉で
-- 語られた場面：いつ・どこで・誰と
-- 登場人物：名前や関係
-- 例外の出来事：問題がうまく働かなかった場面
-- まだ聞いていない話題：前に出たが掘っていないこと
+- 全体方針：今の全体方針
+- 全体方針の変化：全体方針が変わったときの、何ターン目に何から何へ変わったか
+- 小ゴールの経過：ターンごとの小ゴールと、その次の相談者の発言から見て達成できたか（達成／途中／未達。今回のターンの小ゴールは「これから」）
 
 前回の記録：
 {record}
 
-これまでの会話：
-{history}
-
 今回の相談者の発言：{user_input}
 
-重要：上の5項目の記録だけを書き、説明や返答は書かないでください。わからない項目は「なし」と書いてください。"""
+今回（{turn}ターン目）方針係が決めた方針：
+- 全体方針：{policy}
+- 小ゴール：{goal}
+- 手法：{method}
+
+重要：上の3項目の記録だけを書き、説明や返答は書かないでください。わからない項目は「なし」と書いてください。"""
 
 # 方針係専用の system メッセージ
 # 発話係の SYSTEM_PROMPT を使うと、方針ではなく返答を書いてしまうため分けている
-CHOOSER_PROMPT = "あなたは、中学生・高校生の悩み相談で、会話をこれからどの方向へ進めるかを決める係です。まず会話の方向性を決め、その方向性を実現する手段として、ナラティブセラピーの手法を1つ選びます。指定された2行だけを答え、相談者への返答は書かないでください。"
+CHOOSER_PROMPT = "あなたは、中学生・高校生の悩み相談で、会話全体の方針と、次の返答で何をするか（小ゴール）を決める係です。小ゴールを実現する手段として、ナラティブセラピーの手法を1つ選びます。指定された3行だけを答え、相談者への返答は書かないでください。"
 
-# 方針係の指示文。{} の部分は choose_direction が埋める（評価ログに記録するため定数にしている）
-CHOOSER_TEMPLATE = """これまでの会話と今回の相談者の発言をもとに、この会話をこれからどの方向へ進めるかを決めてください。
+# 方針係の指示文。{} の部分は choose_plan が埋める（評価ログに記録するため定数にしている）
+CHOOSER_TEMPLATE = """これまでの会話、記録係の記録、今回の相談者の発言をもとに、方針を決めてください。
 会話がどこまで進んでいるか（今回は{turn}ターン目、おおよそ10ターンで終わる想定）も踏まえてください。
 
-1. 方向性：この先の会話で、相談者の語りのどこに注目し、何を一緒に探っていくかを1文で書いてください。
+1. 全体方針：この会話全体を通して、相談者の語りのどこに注目し、何を一緒に探っていくかを1文で書いてください。
    - 相談者の語りから決め、相談者をあらかじめ決めた結論へ導くものにはしないでください。
-   - 前回までの方向性を続けるか変えるかは、会話の流れから判断してください。
-2. 手法：その方向性を実現する手段として、最も適した手法を次の{n}つから1つ選んでください。
+   - 記録にある全体方針を続けるのが基本です。会話の流れから合わなくなったときだけ変えてください。
+2. 小ゴール：全体方針へ向けて、次の返答1回で何をするかを1文で書いてください。相談者が1ステップで答えられる大きさにしてください。
+3. 手法：その小ゴールを実現する手段として、最も適した手法を次の{n}つから1つ選んでください。
 
 手法の一覧：
 {method_list}
 
-これまでの会話（AI の発言には、そのときの方向性と手法を添えています）：
+これまでの会話：
 {history}
 
-記録係の記録（相談者には見せていないメモ）：
+記録係の記録（これまでの方針の記録。相談者には見せていない）：
 {record}
 
 今回の相談者の発言：{user_input}
 
-重要：次の2行だけを書き、説明や理由は書かないでください。
-方向性：（1文）
+重要：次の3行だけを書き、説明や理由は書かないでください。
+全体方針：（1文）
+小ゴール：（1文）
 手法：（{method_names} のうちどれか1つ）"""
 
 def _format_history(session_id):
-    # 記録係・方針係用に、これまでの会話を「相談者：… / AI（方向性：… / 手法：…）：…」の形に直す
-    messages = _get_session_history(session_id).messages
-    plans = _session_plans.get(session_id, [])
+    # 方針係用に、これまでの会話を「相談者：… / AI：…」の形に直す
     lines = []
-    ai_turn = 0
-    for msg in messages:
+    for msg in _get_session_history(session_id).messages:
         if msg.type == "human":
             # get_response が方針を前置きしているので、「相談：」以降の本人の発言だけを取り出す
             lines.append(f"相談者：{msg.content.split('相談：', 1)[-1].strip()}")
         else:
-            direction, method = plans[ai_turn] if ai_turn < len(plans) else ("不明", "不明")
-            lines.append(f"AI（方向性：{direction} / 手法：{method}）：{msg.content}")
-            ai_turn += 1
+            lines.append(f"AI：{msg.content}")
     return "\n".join(lines)
 
 
-def update_record(user_input, session_id):
-    """【記録係】前回の記録に今回の発言までを反映した記録を返す（セッションごとに保存する）"""
-    instruction = RECORDER_TEMPLATE.format(
-        record=_session_records.get(session_id) or "（まだありません）",
-        history=_format_history(session_id) or "（まだありません。今回が最初の発言です）",
-        user_input=user_input,
-    )
-    response = llm.invoke([
-        ("system", RECORDER_PROMPT),
-        ("human", instruction),
-    ])
-    record = response.content.strip()
-    _session_records[session_id] = record
-    return record
+def _current_turn(session_id):
+    # 履歴は相談者と AI の発言が1つずつ積まれるので、2で割ると終わったターン数になる
+    return len(_get_session_history(session_id).messages) // 2 + 1
 
 
 def _read_line(answer, label):
-    # 「方向性：…」「手法：…」の行から中身を取り出す。見つからなければ空文字
+    # 「全体方針：…」「小ゴール：…」「手法：…」の行から中身を取り出す。見つからなければ空文字
     match = re.search(rf"^\W*{label}\W*[:：](.*)$", answer, re.MULTILINE)
     return match.group(1).strip(" 　「」『』*") if match else ""
 
 
-def choose_direction(user_input, record, session_id):
-    """【方針係】会話の方向性、その手段となる手法名、既定値に倒れたかどうか
+def choose_plan(user_input, session_id):
+    """【方針係】全体方針、小ゴール、その手段となる手法名、既定値に倒れたかどうか
     （True なら手法名が読めず外在化にした）を返す"""
     method_names = "、".join(methods.keys())  # "外在化、再著述、..." という一覧を作る
     method_list = "\n".join(f"- {name}：{focus}" for name, focus in methods.items())  # 手法名と focus 文の一覧
-    history = _format_history(session_id)
-    turn = len(_session_plans.get(session_id, [])) + 1
 
     instruction = CHOOSER_TEMPLATE.format(
         n=len(methods),
-        turn=turn,
+        turn=_current_turn(session_id),
         method_list=method_list,
-        history=history or "（まだありません。今回が最初の発言です）",
-        record=record,
+        history=_format_history(session_id) or "（まだありません。今回が最初の発言です）",
+        record=_session_records.get(session_id) or "（まだありません。全体方針も今回決めてください）",
         user_input=user_input,
         method_names=method_names,
     )
@@ -175,22 +159,41 @@ def choose_direction(user_input, record, session_id):
     ])
     answer = response.content.strip()  # AIの答え（前後の空白を掃除）
 
-    # 方向性が読めなければ警告だけ出し、発話係には手法だけを渡す
-    direction = _read_line(answer, "方向性")
-    if not direction:
-        print(f"[choose_direction] 方向性が読めませんでした: {answer[:80]!r}")
+    # 全体方針・小ゴールが読めなければ警告だけ出し、読めたものだけを発話係に渡す
+    policy = _read_line(answer, "全体方針")
+    goal = _read_line(answer, "小ゴール")
+    for label, value in [("全体方針", policy), ("小ゴール", goal)]:
+        if not value:
+            print(f"[choose_plan] {label}が読めませんでした: {answer[:80]!r}")
     # 手法名が手法のどれかに一致すればそれを使う。しなければ警告を出して「外在化」を既定にする
     method_name = _read_line(answer, "手法")
     fallback = method_name not in methods
     if fallback:
-        print(f"[choose_direction] 手法名として読めなかったので外在化にします: {answer[:80]!r}")
+        print(f"[choose_plan] 手法名として読めなかったので外在化にします: {answer[:80]!r}")
         method_name = "外在化"
-    _session_plans.setdefault(session_id, []).append((direction, method_name))
-    return direction, method_name, fallback
+    return policy, goal, method_name, fallback
+
+
+def update_record(user_input, policy, goal, method_name, session_id):
+    """【記録係】前回の記録に、今回方針係が決めた方針を反映した記録を返す（セッションごとに保存する）"""
+    instruction = RECORDER_TEMPLATE.format(
+        record=_session_records.get(session_id) or "（まだありません）",
+        user_input=user_input,
+        turn=_current_turn(session_id),
+        policy=policy or "（読めず）",
+        goal=goal or "（読めず）",
+        method=method_name,
+    )
+    response = llm.invoke([
+        ("system", RECORDER_PROMPT),
+        ("human", instruction),
+    ])
+    record = response.content.strip()
+    _session_records[session_id] = record
+    return record
 
 _session_histories: dict[str, InMemoryChatMessageHistory] = {}
-_session_plans: dict[str, list[tuple[str, str]]] = {}  # セッションごとに、これまでの（方向性, 手法名）を順に記録する
-_session_records: dict[str, str] = {}  # セッションごとに、記録係の最新の記録を持つ
+_session_records: dict[str, str] = {}  # セッションごとに、記録係の最新の記録（方針の記録）を持つ
 
 def _get_session_history(session_id: str) -> InMemoryChatMessageHistory:
     if session_id not in _session_histories:
@@ -200,8 +203,7 @@ def _get_session_history(session_id: str) -> InMemoryChatMessageHistory:
 response_prompt = ChatPromptTemplate.from_messages([
     ("system", SYSTEM_PROMPT),
     MessagesPlaceholder("history"),
-    # 履歴に保存されるのは {input} だけなので、記録はこの回の呼び出しにだけ添えられる
-    ("human", "記録係の記録（相談者には見せない）：\n{record}\n\n{input}"),
+    ("human", "{input}"),
 ])
 
 response_chain_with_history = RunnableWithMessageHistory(
@@ -211,17 +213,17 @@ response_chain_with_history = RunnableWithMessageHistory(
     history_messages_key="history",
 )
 
-def get_response(user_input, direction, focus, record, session_id):
-    """【発話係】方針係の方向性と、その手段となる手法（focus 文）と記録を踏まえた返答本文を返す"""
-    direction_line = f"会話の方向性：{direction}\n" if direction else ""
+def get_response(user_input, policy, goal, focus, session_id):
+    """【発話係】方針係の全体方針・小ゴールと、その手段となる手法（focus 文）を踏まえた返答本文を返す"""
+    policy_line = f"会話全体の方針：{policy}\n" if policy else ""
+    goal_line = f"今回の返答で目指すこと：{goal}\n" if goal else ""
     prompt = f"""
     次の方針で応じてください：
-    {direction_line}その方向性へ進めるための手段：{focus}
+    {policy_line}{goal_line}そのための手段：{focus}
     相談：{user_input}"""
 
     response = response_chain_with_history.invoke(
-        {"input": prompt, "record": record},
+        {"input": prompt},
         config={"configurable": {"session_id": session_id}},
     )
     return response.content.strip()
-

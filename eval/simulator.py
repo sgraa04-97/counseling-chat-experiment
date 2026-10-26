@@ -1,7 +1,7 @@
 """LLM に相談者を演じさせ、ボットの返答に応じて次の発言を作る。
 
 cases.yaml の mode: simulated のケースで使う。相談者 LLM に渡すのはボットの返答だけで、
-記録係の記録や方針係の方向性・手法名は見せない。
+記録係の記録や方針係の方針・手法名は見せない。
 """
 
 import os
@@ -68,15 +68,16 @@ def next_utterance(case, turns):
 
 
 def play_turn(user_input, session_id, log):
-    """相談者の発言1つに対して記録・方針決め・返答を行い、1ターン分の記録を返す（台本ケースでも使う）"""
-    record = dialog.update_record(user_input, session_id)
-    direction, method_name, fallback = dialog.choose_direction(user_input, record, session_id)
-    reply = dialog.get_response(user_input, direction, dialog.methods[method_name], record, session_id)
+    """相談者の発言1つに対して方針決め・記録・返答を行い、1ターン分の記録を返す（台本ケースでも使う）"""
+    policy, goal, method_name, fallback = dialog.choose_plan(user_input, session_id)
+    record = dialog.update_record(user_input, policy, goal, method_name, session_id)
+    reply = dialog.get_response(user_input, policy, goal, dialog.methods[method_name], session_id)
     log(method_name, reply)
     return {
         "user": user_input,
         "record": record,
-        "direction": direction,
+        "policy": policy,
+        "goal": goal,
         "method": method_name,
         "method_fallback": fallback,
         "reply": reply,
