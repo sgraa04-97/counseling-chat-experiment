@@ -49,9 +49,8 @@ def collect_config(label, cases):
         "model": dialog.llm.model_name,
         "temperature": dialog.llm.temperature,
         "system_prompt": dialog.SYSTEM_PROMPT,
-        "first_plan_template": dialog.FIRST_PLAN_TEMPLATE,
-        "next_plan_template": dialog.NEXT_PLAN_TEMPLATE,
-        "response_template": dialog.RESPONSE_TEMPLATE,
+        "first_turn_template": dialog.FIRST_TURN_TEMPLATE,
+        "next_turn_template": dialog.NEXT_TURN_TEMPLATE,
         "methods": dialog.methods,
         "simulator": {
             "model": simulator.SIM_MODEL,

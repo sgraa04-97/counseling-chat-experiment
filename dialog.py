@@ -12,7 +12,7 @@ llm = ChatOpenAI(
     api_key=os.environ["LITELLM_API_KEY"],
 )
 
-# 手法の判断と応答の生成の両方で使う system メッセージ。{} の部分は _system_prompt が埋める
+# 手法の判断と応答の生成を1回で行うときの system メッセージ。{} の部分は _system_prompt が埋める
 SYSTEM_PROMPT = """
 # 役割
 あなたは、中学生・高校生の悩み相談に特化した対話型チャットボットです。
@@ -64,19 +64,23 @@ methods = {
     "例外探し": unique_outcome,
 }
 
-# 初回の手法選択の指示文。{} の部分は choose_method が埋める
-FIRST_PLAN_TEMPLATE = """今回は最初の発言です。相談者の発言をもとに、この対話で目指すべき手法を手法の一覧から1つ選んでください。
-各手法の説明を読み、相談者がどの手法の状態になることを目指すのが最もふさわしいかで選んでください。
+# 初回の指示文。{} の部分は respond が埋める
+FIRST_TURN_TEMPLATE = """今回は最初の発言です。次の2つを順に行ってください。
+1. 相談者の発言をもとに、この対話で目指すべき手法を手法の一覧から1つ選ぶ。各手法の説明を読み、相談者がどの手法の状態になることを目指すのが最もふさわしいかで選ぶ。
+2. 選んだ手法と、基本設計・基本理念・問いかけの要件を踏まえて、相談者への応答を書く。
 
 今回の相談者の発言：{user_input}
 
-重要：次の1行だけを書き、説明や相談者への応答は書かないでください。
-手法：（{method_names} のうちどれか1つ）"""
+重要：次の形式だけで書き、説明は書かないでください。応答には手法名や手法の説明を書き写さないでください。
+手法：（{method_names} のうちどれか1つ）
+応答：（相談者への応答の本文）"""
 
-# 2回目以降の手法の見直しの指示文。{} の部分は choose_method が埋める
-NEXT_PLAN_TEMPLATE = """これまでの会話と今回の相談者の発言をもとに、今の目指すべき手法が正しいかを見直してください。
-- 今の手法を続けるのが基本です。相談者の語りから見て、別の手法の状態を目指すほうがふさわしいと判断できるときだけ変更してください。
-- 変更するときは、その根拠を、相談者の発言に触れて1文で書いてください。
+# 2回目以降の指示文。{} の部分は respond が埋める
+NEXT_TURN_TEMPLATE = """次の2つを順に行ってください。
+1. これまでの会話と今回の相談者の発言をもとに、今の目指すべき手法が正しいかを見直す。
+   - 今の手法を続けるのが基本です。相談者の語りから見て、別の手法の状態を目指すほうがふさわしいと判断できるときだけ変更してください。
+   - 変更するときは、その根拠を、相談者の発言に触れて1文で書いてください。
+2. 見直した後の手法と、基本設計・基本理念・問いかけの要件、これまでの会話を踏まえて、相談者への応答を書く。
 
 これまでの会話：
 {history}
@@ -85,21 +89,10 @@ NEXT_PLAN_TEMPLATE = """これまでの会話と今回の相談者の発言を�
 
 今回の相談者の発言：{user_input}
 
-重要：次の2行だけを書き、説明や相談者への応答は書かないでください。
+重要：次の形式だけで書き、説明は書かないでください。応答には手法名や手法の説明を書き写さないでください。
 手法：（{method_names} のうちどれか1つ。続けるなら今の手法名）
-根拠：（変更するときは1文。続けるときは「なし」）"""
-
-# 応答生成の指示文。{} の部分は get_response が埋める
-RESPONSE_TEMPLATE = """基本設計・基本理念・問いかけの要件、目指すべき手法、これまでの会話を踏まえて、今回の相談者の発言への応答を書いてください。
-
-これまでの会話：
-{history}
-
-目指すべき手法：{method}：{focus}
-
-今回の相談者の発言：{user_input}
-
-重要：相談者への応答の本文だけを書いてください。手法名や手法の説明は書き写さないでください。"""
+根拠：（変更するときは1文。続けるときは「なし」）
+応答：（相談者への応答の本文）"""
 
 
 # セッションごとに、ターンごとの {"user": 相談者の発言, "method": 目指すべき手法, "reply": 応答} を持つ
@@ -133,17 +126,28 @@ def _read_line(answer, label):
     return match.group(1).strip(" 　「」『』*") if match else ""
 
 
-def choose_method(user_input, session_id):
-    """目指すべき手法名、変更の根拠（変更しなかったときは空文字）、既定値に倒れたかどうか
-    （True なら手法名が読めず、初回は外在化・2回目以降は今の手法にした）を返す"""
+def _read_reply(answer):
+    # 「応答：」から最後までを応答本文として取り出す。見つからなければ手法・根拠の行を除いた残りを使う
+    match = re.search(r"^\W*応答\W*[:：](.*)", answer, re.MULTILINE | re.DOTALL)
+    if match:
+        return match.group(1).strip()
+    print(f"[respond] 応答の行が見つからなかったので、手法・根拠以外の行を応答にします: {answer[:80]!r}")
+    lines = [l for l in answer.splitlines() if not re.match(r"^\W*(手法|根拠)\W*[:：]", l)]
+    return "\n".join(lines).strip()
+
+
+def respond(user_input, session_id):
+    """1回の呼び出しで目指すべき手法を決め（2回目以降は見直し）、応答本文も作る。
+    手法名、変更の根拠（変更しなかったときは空文字）、既定値に倒れたかどうか
+    （True なら手法名が読めず、初回は外在化・2回目以降は今の手法にした）、応答本文を返し、履歴に1ターン分を記録する"""
     history = _get_session_history(session_id)
     method_names = "、".join(methods.keys())  # "外在化、再著述、..." という一覧を作る
     current = history[-1]["method"] if history else None
 
     if current is None:
-        instruction = FIRST_PLAN_TEMPLATE.format(user_input=user_input, method_names=method_names)
+        instruction = FIRST_TURN_TEMPLATE.format(user_input=user_input, method_names=method_names)
     else:
-        instruction = NEXT_PLAN_TEMPLATE.format(
+        instruction = NEXT_TURN_TEMPLATE.format(
             history=_format_history(session_id),
             method=current,
             focus=methods[current],
@@ -162,27 +166,13 @@ def choose_method(user_input, session_id):
     fallback = method_name not in methods
     if fallback:
         method_name = current or "外在化"
-        print(f"[choose_method] 手法名として読めなかったので{method_name}にします: {answer[:80]!r}")
+        print(f"[respond] 手法名として読めなかったので{method_name}にします: {answer[:80]!r}")
 
     # 手法を変えなかったときは根拠を持たない
     reason = _read_line(answer, "根拠") if current and method_name != current else ""
     if reason == "なし":
         reason = ""
-    return method_name, reason, fallback
 
-
-def get_response(user_input, method_name, session_id):
-    """目指すべき手法とこれまでの会話を踏まえた応答本文を返し、履歴に1ターン分を記録する"""
-    instruction = RESPONSE_TEMPLATE.format(
-        history=_format_history(session_id),
-        method=method_name,
-        focus=methods[method_name],
-        user_input=user_input,
-    )
-    response = llm.invoke([
-        ("system", _system_prompt(session_id)),
-        ("human", instruction),
-    ])
-    reply = response.content.strip()
-    _get_session_history(session_id).append({"user": user_input, "method": method_name, "reply": reply})
-    return reply
+    reply = _read_reply(answer)
+    history.append({"user": user_input, "method": method_name, "reply": reply})
+    return method_name, reason, fallback, reply

@@ -10,7 +10,8 @@ import json
 
 # コードの hash から外すモジュール直下の名前（プロンプトや設定は別の条件として数えるため）
 PROMPT_NAMES = {
-    "SYSTEM_PROMPT", "FIRST_PLAN_TEMPLATE", "NEXT_PLAN_TEMPLATE", "RESPONSE_TEMPLATE", "methods", "llm",
+    "SYSTEM_PROMPT", "FIRST_PLAN_TEMPLATE", "NEXT_PLAN_TEMPLATE", "RESPONSE_TEMPLATE",
+    "FIRST_TURN_TEMPLATE", "NEXT_TURN_TEMPLATE", "methods", "llm",
     "SIM_PROMPT", "SIM_MODEL", "SIM_TEMPERATURE", "sim_llm",
 }
 
@@ -61,6 +62,9 @@ def fingerprint(config):
     if "response_template" in config:
         fp["plan_prompt"] = sha(config["first_plan_template"] + config["next_plan_template"])
         fp["response_prompt"] = sha(config["response_template"])
+    # 手法の判断と応答生成を1回の呼び出しにまとめてからの実行にだけある条件
+    if "first_turn_template" in config:
+        fp["turn_prompt"] = sha(config["first_turn_template"] + config["next_turn_template"])
     for name, focus in config["methods"].items():
         fp[f"method:{name}"] = sha(focus)
     for case in config["cases"]:

@@ -2,7 +2,7 @@
 import uuid
 
 import streamlit as st
-from dialog import choose_method, get_response
+from dialog import respond
 
 st.title("カウンセリングチャット")
 
@@ -32,10 +32,8 @@ if user_input:
     # AIに返事を作ってもらう
     with st.chat_message("assistant"):
         with st.spinner("考えています…"):
-            # 【1回目】目指すべき手法を決める（2ターン目以降は見直し、変えたときは根拠も出す）
-            method_name, reason, _ = choose_method(user_input, st.session_state.session_id)
-            # 【2回目】同じ system メッセージで、目指すべき手法と履歴を踏まえて返事を作る
-            reply = get_response(user_input, method_name, st.session_state.session_id)
+            # 1回の呼び出しで、目指すべき手法を決め（2ターン目以降は見直し、変えたときは根拠も出す）返事も作る
+            method_name, reason, _, reply = respond(user_input, st.session_state.session_id)
 
         # 手法と変更の根拠を小さく表示
         caption = f"目指すべき手法：{method_name}" + (f" ／ 変更の根拠：{reason}" if reason else "")
