@@ -32,15 +32,15 @@ if user_input:
     # AIに返事を作ってもらう
     with st.chat_message("assistant"):
         with st.spinner("考えています…"):
-            # 1回の呼び出しで、目指すべき手法を決め（2ターン目以降は見直し、変えたときは根拠も出す）返事も作る
+            # 1回の呼び出しで、目指すゴールを決め（2ターン目以降は見直し、変えたときは根拠も出す）返事も作る
             method_name, reason, _, reply = respond(user_input, st.session_state.session_id)
 
-        # 手法と変更の根拠を小さく表示
-        caption = f"目指すべき手法：{method_name}" + (f" ／ 変更の根拠：{reason}" if reason else "")
+        # ゴールと変更の根拠を小さく表示
+        caption = f"目指すゴール：{method_name}" + (f" ／ 変更の根拠：{reason}" if reason else "")
         st.caption(caption)
         st.write(reply)
 
-    # AIの返事も履歴に追加（手法名と根拠も残す）
+    # AIの返事も履歴に追加（ゴール名と根拠も残す）
     st.session_state.messages.append(
         {"role": "assistant", "content": f"（{caption}）\n\n{reply}"}
     )
