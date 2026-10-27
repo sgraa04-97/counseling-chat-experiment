@@ -153,7 +153,9 @@ def hidden_section(a_recs, b_recs, a_cfg, b_cfg):
 
 
 def plan_label(turn):
-    # 古いログでは、方向性か手法名だけを出す
+    if "reason" in turn:
+        return f"手法：{turn['method']}" + (f" ／ 変更の根拠：{turn['reason']}" if turn["reason"] else "")
+    # 古いログでは、全体方針・小ゴールか方向性か手法名だけを出す
     if turn.get("policy") or turn.get("goal"):
         return f"全体方針：{turn.get('policy') or '（なし）'} ／ 小ゴール：{turn.get('goal') or '（なし）'} ／ 手法：{turn['method']}"
     if turn.get("direction"):

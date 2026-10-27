@@ -68,17 +68,14 @@ def next_utterance(case, turns):
 
 
 def play_turn(user_input, session_id, log):
-    """相談者の発言1つに対して方針決め・記録・返答を行い、1ターン分の記録を返す（台本ケースでも使う）"""
-    policy, goal, method_name, fallback = dialog.choose_plan(user_input, session_id)
-    record = dialog.update_record(user_input, policy, goal, method_name, session_id)
-    reply = dialog.get_response(user_input, policy, goal, dialog.methods[method_name], session_id)
+    """相談者の発言1つに対して手法の判断と返答を行い、1ターン分の記録を返す（台本ケースでも使う）"""
+    method_name, reason, fallback = dialog.choose_method(user_input, session_id)
+    reply = dialog.get_response(user_input, method_name, session_id)
     log(method_name, reply)
     return {
         "user": user_input,
-        "record": record,
-        "policy": policy,
-        "goal": goal,
         "method": method_name,
+        "reason": reason,
         "method_fallback": fallback,
         "reply": reply,
     }
