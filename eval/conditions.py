@@ -10,7 +10,7 @@ import json
 
 # コードの hash から外すモジュール直下の名前（プロンプトや設定は別の条件として数えるため）
 PROMPT_NAMES = {
-    "SYSTEM_PROMPT", "FIRST_PLAN_TEMPLATE", "NEXT_PLAN_TEMPLATE", "RESPONSE_TEMPLATE",
+    "SYSTEM_PROMPT", "PROMPT", "FIRST_PLAN_TEMPLATE", "NEXT_PLAN_TEMPLATE", "RESPONSE_TEMPLATE",
     "FIRST_TURN_TEMPLATE", "NEXT_TURN_TEMPLATE", "methods", "llm",
     "SIM_PROMPT", "SIM_MODEL", "SIM_TEMPERATURE", "sim_llm",
 }

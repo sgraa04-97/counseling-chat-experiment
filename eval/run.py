@@ -48,7 +48,7 @@ def collect_config(label, cases):
         "git_dirty": bool(git("status", "--porcelain", "--", *WATCHED)),
         "model": dialog.llm.model_name,
         "temperature": dialog.llm.temperature,
-        "system_prompt": dialog.SYSTEM_PROMPT,
+        "system_prompt": dialog.PROMPT,  # 比較の見出しで前の実行の system メッセージと並べるため、キー名はそのままにする
         "first_turn_template": dialog.FIRST_TURN_TEMPLATE,
         "next_turn_template": dialog.NEXT_TURN_TEMPLATE,
         "methods": dialog.methods,

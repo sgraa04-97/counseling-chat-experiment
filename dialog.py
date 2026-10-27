@@ -12,8 +12,9 @@ llm = ChatOpenAI(
     api_key=os.environ["LITELLM_API_KEY"],
 )
 
-# 手法の判断と応答の生成を1回で行うときの system メッセージ。{} の部分は _system_prompt が埋める
-SYSTEM_PROMPT = """
+# 手法の判断と応答の生成を1回で行うためのプロンプト。{} の部分は _build_prompt が埋める
+# {task} には、初回は FIRST_TURN_TEMPLATE、2回目以降は NEXT_TURN_TEMPLATE を埋めたものが入る
+PROMPT = """
 # 役割
 あなたは、中学生・高校生の悩み相談に特化した対話型チャットボットです。
 
@@ -49,7 +50,10 @@ SYSTEM_PROMPT = """
 - 相手が1ステップで考えられる問いにする。1つの問いで、考えることを1つだけ尋ねる。
 
 # 手法の一覧
-{method_list}"""
+{method_list}
+
+# 今回やること
+{task}"""
 
 
 externalizing = "問題を本人の外にあるものとして扱い、その問題に本人が名前をつけられるように問いかけてください。解釈や決めつけはせず、本人の言葉を待ってください。"
@@ -64,7 +68,7 @@ methods = {
     "例外探し": unique_outcome,
 }
 
-# 初回の指示文。{} の部分は respond が埋める
+# 初回の「今回やること」。{} の部分は respond が埋める
 FIRST_TURN_TEMPLATE = """今回は最初の発言です。次の2つを順に行ってください。
 1. 相談者の発言をもとに、この対話で目指すべき手法を手法の一覧から1つ選ぶ。各手法の説明を読み、相談者がどの手法の状態になることを目指すのが最もふさわしいかで選ぶ。
 2. 選んだ手法と、基本設計・基本理念・問いかけの要件を踏まえて、相談者への応答を書く。
@@ -75,7 +79,7 @@ FIRST_TURN_TEMPLATE = """今回は最初の発言です。次の2つを順に行
 手法：（{method_names} のうちどれか1つ）
 応答：（相談者への応答の本文）"""
 
-# 2回目以降の指示文。{} の部分は respond が埋める
+# 2回目以降の「今回やること」。{} の部分は respond が埋める
 NEXT_TURN_TEMPLATE = """次の2つを順に行ってください。
 1. これまでの会話と今回の相談者の発言をもとに、今の目指すべき手法が正しいかを見直す。
    - 今の手法を続けるのが基本です。相談者の語りから見て、別の手法の状態を目指すほうがふさわしいと判断できるときだけ変更してください。
@@ -115,9 +119,9 @@ def _format_history(session_id):
     return "\n".join(lines) or "（まだありません。今回が最初の発言です）"
 
 
-def _system_prompt(session_id):
+def _build_prompt(session_id, task):
     method_list = "\n".join(f"- {name}：{focus}" for name, focus in methods.items())  # 手法名と focus 文の一覧
-    return SYSTEM_PROMPT.format(turn=_current_turn(session_id), method_list=method_list)
+    return PROMPT.format(turn=_current_turn(session_id), method_list=method_list, task=task)
 
 
 def _read_line(answer, label):
@@ -145,9 +149,9 @@ def respond(user_input, session_id):
     current = history[-1]["method"] if history else None
 
     if current is None:
-        instruction = FIRST_TURN_TEMPLATE.format(user_input=user_input, method_names=method_names)
+        task = FIRST_TURN_TEMPLATE.format(user_input=user_input, method_names=method_names)
     else:
-        instruction = NEXT_TURN_TEMPLATE.format(
+        task = NEXT_TURN_TEMPLATE.format(
             history=_format_history(session_id),
             method=current,
             focus=methods[current],
@@ -155,10 +159,8 @@ def respond(user_input, session_id):
             method_names=method_names,
         )
 
-    response = llm.invoke([
-        ("system", _system_prompt(session_id)),
-        ("human", instruction),
-    ])
+    # ルールと今回やることを1つのメッセージにまとめて送る
+    response = llm.invoke([("human", _build_prompt(session_id, task))])
     answer = response.content.strip()  # AIの答え（前後の空白を掃除）
 
     # 手法名が手法のどれかに一致すればそれを使う。しなければ警告を出して既定にする
