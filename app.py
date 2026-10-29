@@ -1,31 +1,36 @@
 #streamlitは送信ボタンを押すたびに１行目から実行される
-import uuid
-
 import streamlit as st
-from dialog import respond
+from langchain_core.chat_history import InMemoryChatMessageHistory
+
+import dialog
+
+
+def show_reply(method, reason, text):
+    # ゴールと変更の根拠を小さく表示してから、返事を出す
+    st.caption(f"目指すゴール：{method}" + (f" ／ 変更の根拠：{reason}" if reason else ""))
+    st.write(text)
+
 
 st.title("カウンセリングチャット")
 
-# 初回だけ、空の履歴リストを用意する
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-
-# 初回だけ、このブラウザセッション用のIDを発行する
-if "session_id" not in st.session_state:
-    st.session_state.session_id = str(uuid.uuid4())
+# 初回だけ、このブラウザセッション用の空の会話履歴を用意する
+if "history" not in st.session_state:
+    st.session_state.history = InMemoryChatMessageHistory()
 
 # これまでの履歴をすべて描き直す
-for msg in st.session_state.messages:
-    with st.chat_message(msg["role"]):
-        st.write(msg["content"])
+for msg in st.session_state.history.messages:
+    if msg.type == "human":
+        with st.chat_message("user"):
+            st.write(msg.content)
+    else:
+        with st.chat_message("assistant"):
+            show_reply(msg.additional_kwargs["method"], msg.additional_kwargs["reason"], msg.content)
 
 # 入力を受け取る
 user_input = st.chat_input("メッセージを入力")
 
 if user_input:
-    # 履歴に追加
-    st.session_state.messages.append({"role": "user", "content": user_input})
-    # 追加したものを画面にも出す
+    # 入力を画面に出す（履歴には respond が記録する）
     with st.chat_message("user"):
         st.write(user_input)
 
@@ -33,14 +38,5 @@ if user_input:
     with st.chat_message("assistant"):
         with st.spinner("考えています…"):
             # 1回の呼び出しで、目指すゴールを決め（2ターン目以降は見直し、変えたときは根拠も出す）返事も作る
-            method_name, reason, _, reply = respond(user_input, st.session_state.session_id)
-
-        # ゴールと変更の根拠を小さく表示
-        caption = f"目指すゴール：{method_name}" + (f" ／ 変更の根拠：{reason}" if reason else "")
-        st.caption(caption)
-        st.write(reply)
-
-    # AIの返事も履歴に追加（ゴール名と根拠も残す）
-    st.session_state.messages.append(
-        {"role": "assistant", "content": f"（{caption}）\n\n{reply}"}
-    )
+            reply = dialog.respond(user_input, st.session_state.history)
+        show_reply(reply.method, reply.reason, reply.text)

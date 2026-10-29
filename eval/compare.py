@@ -31,6 +31,19 @@ def quote(text):
     return "\n".join("> " + line for line in (text or "（なし）").splitlines())
 
 
+def ending(rec):
+    # 相談者 LLM のケースの終わり方（台本ケースでは空文字）
+    if not rec or not rec.get("end_reason"):
+        return ""
+    closing = f"（終わりの一言: {rec['closing']}）" if rec.get("closing") else ""
+    return f"{rec['end_reason']}{closing}"
+
+
+def turn_record(turn):
+    # 記録係があった頃の実行の記録（さらに前の実行では notes）。今の実行には無い
+    return turn.get("record") or turn.get("notes")
+
+
 def conditions_section(a_name, a_cfg, b_name, b_cfg):
     lines = ["## 変わった条件", ""]
     if "fingerprint" not in a_cfg or "fingerprint" not in b_cfg:
@@ -59,7 +72,8 @@ def config_section(a_name, a_cfg, b_name, b_cfg):
     ))
     lines += ["### システムプロンプトの差分", "", "```diff", *(prompt_diff or ["（変更なし）"]), "```", ""]
 
-    changed = [k for k in a_cfg["methods"].keys() | b_cfg["methods"].keys()
+    # 実行のたびに並びが変わらないよう、A・B の手法の並び順で出す
+    changed = [k for k in {**a_cfg["methods"], **b_cfg["methods"]}
                if a_cfg["methods"].get(k) != b_cfg["methods"].get(k)]
     if changed:
         lines.append("### focus 文が変わった手法")
@@ -194,8 +208,7 @@ def conversation_section(a_recs, b_recs):
                 quote(b.get("reply")),
                 "",
             ]
-            # 記録係が無かった頃の実行では、代わりに notes を出す
-            a_rec, b_rec = a.get("record") or a.get("notes"), b.get("record") or b.get("notes")
+            a_rec, b_rec = turn_record(a), turn_record(b)
             if a_rec or b_rec:
                 lines += [
                     "<details><summary>記録</summary>",
@@ -206,9 +219,8 @@ def conversation_section(a_recs, b_recs):
                     "",
                 ]
         for side, rec in [("A", a_recs.get(key)), ("B", b_recs.get(key))]:
-            if rec and rec.get("end_reason"):
-                closing = f"（終わりの一言: {rec['closing']}）" if rec.get("closing") else ""
-                lines += [f"*{side} の終わり方: {rec['end_reason']}{closing}*", ""]
+            if ending(rec):
+                lines += [f"*{side} の終わり方: {ending(rec)}*", ""]
     return lines
 
 
@@ -231,12 +243,11 @@ def show_run(path):
                 quote(t["reply"]),
                 "",
             ]
-            record = t.get("record") or t.get("notes")  # 記録係が無かった頃の実行では notes
+            record = turn_record(t)
             if record:
                 lines += ["<details><summary>記録</summary>", "", "```", record, "```", "</details>", ""]
-        if rec.get("end_reason"):
-            closing = f"（終わりの一言: {rec['closing']}）" if rec.get("closing") else ""
-            lines += [f"*終わり方: {rec['end_reason']}{closing}*", ""]
+        if ending(rec):
+            lines += [f"*終わり方: {ending(rec)}*", ""]
 
     out = LOGS / f"show_{path.name}.md"
     out.write_text("\n".join(lines))
