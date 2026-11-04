@@ -2,7 +2,7 @@
 
 使い方:
     uv run python eval/run.py --label "収束要件を追加"
-    uv run python eval/run.py --repeat 3 --case friend_conflict_sim
+    uv run python eval/run.py --repeat 3 --case haruto_adhd_sim
 
 実行前に、基準の実行（既定は直近の実行）と条件を比べ、変わった条件が2つ以上なら止める。
 
@@ -122,7 +122,7 @@ def main():
     parser.add_argument("--label", default="", help="この実行で何を変えたかのメモ")
     parser.add_argument("--repeat", type=int, default=1, help="各ケースの繰り返し回数")
     parser.add_argument("--case", action="append", help="実行するケース id（複数指定可、省略時は全件）")
-    parser.add_argument("--cases-file", default=ROOT / "eval" / "cases.yaml", type=Path)
+    parser.add_argument("--cases-file", default=ROOT / "eval" / "cases2.yml", type=Path)
     parser.add_argument("--baseline", type=Path, help="条件を比べる基準の実行（省略時は直近の実行）")
     parser.add_argument("--allow-multi", action="store_true", help="変わった条件が2つ以上でも実行する")
     parser.add_argument("--allow-dirty", action="store_true", help="未コミットの変更があっても実行する")
