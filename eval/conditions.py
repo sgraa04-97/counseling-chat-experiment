@@ -10,7 +10,7 @@ import json
 
 # コードの hash から外すモジュール直下の名前（プロンプトや設定は別の条件として数えるため）
 PROMPT_NAMES = {
-    "PROMPT", "FIRST_TURN_TEMPLATE", "NEXT_TURN_TEMPLATE", "methods", "llm",
+    "MODEL", "TEMPERATURE", "SYSTEM_PROMPT", "USER_PROMPT_TEMPLATE", "methods", "llm", "counseling_agent",
     "SIM_PROMPT", "SIM_MODEL", "SIM_TEMPERATURE", "sim_llm",
 }
 
@@ -55,9 +55,8 @@ def fingerprint(config):
         "sim_temperature": config["simulator"]["temperature"],
         "sim_prompt": sha(config["simulator"]["prompt"]),
         "code": sha(json.dumps(config["code_hashes"], sort_keys=True)),
-        # 手法の判断と応答生成を1回の呼び出しにまとめてからの条件
-        # （古い実行の指紋には無いが、両方にある条件だけ比べるので数えない）
-        "turn_prompt": sha(config["first_turn_template"] + config["next_turn_template"]),
+        # 毎ターン送る prompt/user.md（dialog.py の頃は初回用と2回目以降用のテンプレートを合わせた hash）
+        "turn_prompt": sha(config["user_prompt_template"]),
     }
     for name, focus in config["methods"].items():
         fp[f"method:{name}"] = sha(focus)

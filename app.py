@@ -2,7 +2,7 @@
 import streamlit as st
 from langchain_core.chat_history import InMemoryChatMessageHistory
 
-import dialog
+import agent
 
 
 def show_reply(method, reason, text):
@@ -38,5 +38,5 @@ if user_input:
     with st.chat_message("assistant"):
         with st.spinner("考えています…"):
             # 1回の呼び出しで、目指すゴールを決め（2ターン目以降は見直し、変えたときは根拠も出す）返事も作る
-            reply = dialog.respond(user_input, st.session_state.history)
+            reply = agent.respond(user_input, st.session_state.history)
         show_reply(reply.method, reply.reason, reply.text)

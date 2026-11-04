@@ -1,4 +1,4 @@
-"""固定の相談ケースを dialog.py に流し、構成と出力をまとめて記録する。
+"""固定の相談ケースを agent.py に流し、構成と出力をまとめて記録する。
 
 使い方:
     uv run python eval/run.py --label "収束要件を追加"
@@ -26,12 +26,12 @@ ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "logs"
 sys.path.insert(0, str(ROOT))
 
-import dialog  # noqa: E402  (ROOT を path に足してから読み込む)
+import agent  # noqa: E402  (ROOT を path に足してから読み込む)
 from conditions import code_hash, diff_conditions, fingerprint  # noqa: E402
 import simulator  # noqa: E402
 
-CODE_FILES = [ROOT / "dialog.py", ROOT / "eval" / "simulator.py"]
-WATCHED = ["dialog.py", "eval"]  # 未コミットの変更を確かめる範囲
+CODE_FILES = [ROOT / "agent.py", ROOT / "eval" / "simulator.py"]
+WATCHED = ["agent.py", "prompt", "eval"]  # 未コミットの変更を確かめる範囲
 
 
 def git(*args):
@@ -46,12 +46,11 @@ def collect_config(label, cases):
         "git_commit": git("rev-parse", "--short", "HEAD"),
         "git_branch": git("rev-parse", "--abbrev-ref", "HEAD"),
         "git_dirty": bool(git("status", "--porcelain", "--", *WATCHED)),
-        "model": dialog.llm.model_name,
-        "temperature": dialog.llm.temperature,
-        "system_prompt": dialog.PROMPT,  # 比較の見出しで前の実行の system メッセージと並べるため、キー名はそのままにする
-        "first_turn_template": dialog.FIRST_TURN_TEMPLATE,
-        "next_turn_template": dialog.NEXT_TURN_TEMPLATE,
-        "methods": dialog.methods,
+        "model": agent.llm.model_name,
+        "temperature": agent.llm.temperature,
+        "system_prompt": agent.SYSTEM_PROMPT,  # prompt/system.md にゴールの一覧を埋めたもの
+        "user_prompt_template": agent.USER_PROMPT_TEMPLATE,  # prompt/user.md（毎ターンの状況と出力の指示）
+        "methods": agent.methods,
         "simulator": {
             "model": simulator.SIM_MODEL,
             "temperature": simulator.SIM_TEMPERATURE,
@@ -136,7 +135,7 @@ def main():
 
     config = collect_config(args.label, cases)
     if config["git_dirty"] and not args.allow_dirty:
-        sys.exit("dialog.py か eval/ に未コミットの変更があります。コミットしてから実行してください"
+        sys.exit("agent.py か prompt/ か eval/ に未コミットの変更があります。コミットしてから実行してください"
                  "（意図的なら --allow-dirty）。")
     check_conditions(config, find_baseline(args.baseline), args.allow_multi)
 

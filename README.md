@@ -4,24 +4,25 @@
 
 ## 仕組み
 
-1回の発話に対して、1つのメッセージ（役割・基本設計・現在のターン・基本理念・問いかけの要件・ゴールの一覧・今回やること）で LLM を1回だけ呼び出し（`respond`）、ゴールの判断と応答の生成を同時に行います。出力は「ゴール：」「根拠：」「応答：」の行に分けて書かせ、それぞれを読み取ります。対話は10ターンを目安に終え、カウンセリングの入り口として扱います。8ターン目以降は問いかけをやめ、収束に向かわせます。
+1回の発話に対して、LangChain の `create_agent` で作ったエージェントを1回だけ呼び出し（`respond`）、ゴールの判断と応答の生成を同時に行います。システムプロンプト（`prompt/system.md`）は会話を通して固定で、毎ターンの状況（現在のターン・現在のゴール・これまでの会話）は `prompt/user.md` に埋め込んで送ります。出力は構造化出力（`CounselingOutput`：`next_goal` / `goal_change_reason` / `response`）で受け取ります。対話は10ターンを目安に終え、カウンセリングの入り口として扱います。8ターン目以降は問いかけをやめ、収束に向かわせます。
 
 1. **ゴールの判断**：この対話で目指すゴールを、ナラティブセラピーに基づく次の4つから1つ決める。ゴールは毎ターン行う技法ではなく、対話の終わりまでに相談者がたどり着く状態（例：外在化なら、悩みを自分の外にあるものとして捉え、名前をつけて語れている状態）
    - 外在化 / 再著述 / リメンバリング / 例外探し
-   - 初回はゴールを選ぶ。2回目以降は今のゴールが正しいかを見直し、変更するときはその根拠も出す
+   - 初回は現在のゴールを「特になし」として選ばせる。2回目以降は今のゴールが正しいかを見直し、変更するときはその根拠も出す
    - ゴール名が一覧に無いときは、初回は「外在化」、2回目以降は今のゴールを使う
-2. **応答の生成**：目指すゴール（focus 文）と履歴を踏まえ、ゴールに向けて一歩ずつ近づける応答本文を作る
-   - 「応答：」の行が見つからないときは、ゴール・根拠の行を除いた残りを応答にする
+2. **応答の生成**：目指すゴールと履歴を踏まえ、ゴールに向けて一歩ずつ近づける応答本文を作る
    - 履歴は LangChain の `InMemoryChatMessageHistory` で会話ごとに持ち、`respond` に渡す（チャット画面では `st.session_state`、評価では1会話ごとに新しく作る）。相談者の発言を `HumanMessage`、応答を `AIMessage` として記録し、そのターンの目指すゴール・変更の根拠・既定値に倒れたかを `AIMessage` の `additional_kwargs` に残す
-   - 履歴はチャットメッセージとしてではなく、「相談者：… /（目指すゴール：…）/ AI：…」の形のテキストにしてプロンプトに埋め込む
+   - 履歴はチャットメッセージとしてではなく、「0. [user] …」「1. [assistant] …」の番号付きのテキストにして `prompt/user.md` に埋め込む
 
-LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出しています（モデルは `gemini-3.5-flash-lite`）。
+LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出しています（モデルは `agent.py` の `MODEL`、今は `gemini-3.5-flash-lite`）。
 
 ## ファイル構成
 
 | パス | 内容 |
 |---|---|
-| `dialog.py` | プロンプト（初回用の `PROMPT` と「今回やること」、2回目以降用の `NEXT_TURN_TEMPLATE`）、4つのゴールの focus 文（到達状態の説明）、ゴールの判断・応答生成の処理、会話履歴、LLM の作成（`make_llm`） |
+| `agent.py` | モデルの設定、4つのゴールの focus 文（到達状態の説明）、出力の形（`CounselingOutput`）、エージェントの作成、ゴールの判断・応答生成の処理（`respond`）、LLM の作成（`make_llm`）。直接実行するとターミナルで会話できる |
+| `prompt/system.md` | システムプロンプト（基本方針・ゴール一覧・ナラティブセラピー・応答の生成方法・制約条件）。ゴール一覧の `{goal_names}` `{goal_list}` は `agent.py` の `methods` から埋める |
+| `prompt/user.md` | 毎ターン送るプロンプト（現在のターン・現在のゴール・これまでの会話と、出力の指示） |
 | `app.py` | Streamlit のチャット画面（`st.session_state` に持つ会話履歴から画面を描き直す） |
 | `eval/cases2.yml` | 評価用の相談ケース（発話の台本、または相談者 LLM の設定） |
 | `eval/run.py` | ケースを実際に流し、構成と出力を `logs/` に記録する。実行前に、変わった条件を基準の実行と比べる |
@@ -51,7 +52,7 @@ LITELLM_API_KEY=<API キー>
 uv run streamlit run app.py
 ```
 
-ブラウザでチャット画面が開きます。返答の上に、そのターンの目指すゴールと、変更したときはその根拠が表示されます。会話履歴はブラウザのセッションごとにメモリ上（`InMemoryChatMessageHistory`）にだけあり、ページを再読み込みするかアプリを止めると消えます。
+ブラウザでチャット画面が開きます。ターミナルで試すときは `uv run python agent.py` です。返答の上に、そのターンの目指すゴールと、変更したときはその根拠が表示されます。会話履歴はブラウザのセッションごとにメモリ上（`InMemoryChatMessageHistory`）にだけあり、ページを再読み込みするかアプリを止めると消えます。
 
 ## プロンプト変更の効果を記録・比較する
 
@@ -60,7 +61,7 @@ uv run streamlit run app.py
 ### 1. 変更をコミットしてから実行する
 
 ```sh
-git add dialog.py
+git add agent.py prompt
 git commit -m "システムプロンプトに収束要件を追加する"
 uv run python eval/run.py --label "システムプロンプトに収束要件を追加する" --repeat 3
 ```
@@ -72,14 +73,14 @@ uv run python eval/run.py --label "システムプロンプトに収束要件を
 | `--case ID` | 指定したケースだけを実行する（複数回指定できる） |
 | `--baseline logs/<実行>` | 条件を比べる基準の実行（省略時は直近の実行） |
 | `--allow-multi` | 変わった条件が2つ以上でも実行する |
-| `--allow-dirty` | `dialog.py` か `eval/` に未コミットの変更があっても実行する |
+| `--allow-dirty` | `agent.py`・`prompt/`・`eval/` に未コミットの変更があっても実行する |
 
 結果は `logs/<日時>_<コミットID>[-dirty]/` に保存されます。
 
 | ファイル | 内容 |
 |---|---|
-| `config.json` | ラベル、git のコミット、モデルと temperature、プロンプト全文（ボットのプロンプト・今回やること・相談者）、ゴールの focus 文、ケース定義、条件の指紋（`fingerprint`）、基準の実行（`baseline`）と変わった条件（`changed`） |
-| `git.diff` | `dialog.py` と `eval/` の未コミットの差分（`--allow-dirty` のときのみ） |
+| `config.json` | ラベル、git のコミット、モデルと temperature、プロンプト全文（システムプロンプト・毎ターンのプロンプト・相談者）、ゴールの focus 文、ケース定義、条件の指紋（`fingerprint`）、基準の実行（`baseline`）と変わった条件（`changed`） |
+| `git.diff` | `agent.py`・`prompt/`・`eval/` の未コミットの差分（`--allow-dirty` のときのみ） |
 | `results.jsonl` | 1行 = 1会話。ターンごとに発話・選ばれたゴール（`method`）・変更の根拠（`reason`）・既定値に倒れたか（`method_fallback`）・応答（`reply`）を記録。相談者 LLM のケースでは終わり方も記録 |
 
 ### 1回の実行で変える条件は1つにする
@@ -88,17 +89,17 @@ uv run python eval/run.py --label "システムプロンプトに収束要件を
 
 | 条件 | 中身 |
 |---|---|
-| `system_prompt` / `turn_prompt` | `dialog.py` の `PROMPT`（初回用。役割・基本設計・基本理念など） / 初回用の「今回やること」と2回目以降用のプロンプト全体（`NEXT_TURN_TEMPLATE`） |
+| `system_prompt` / `turn_prompt` | `prompt/system.md` にゴールの一覧を埋めたもの / `prompt/user.md` |
 | `method:<ゴール名>` | ゴールごとの focus 文（ゴールごとに1つと数える） |
 | `method_set` | ゴールの顔ぶれと並び順 |
 | `bot_model` / `bot_temperature` | ボットのモデルと temperature |
 | `sim_model` / `sim_temperature` / `sim_prompt` | 相談者 LLM のモデル・temperature・プロンプト |
 | `case:<id>` | ケースの定義（両方の実行にあるケースだけ比べる） |
-| `code` | `dialog.py` と `eval/simulator.py` の、プロンプト以外の処理（コメントや docstring の変更は数えない） |
+| `code` | `agent.py` と `eval/simulator.py` の、プロンプト以外の処理（コメントや docstring の変更は数えない） |
 
 変わった条件が0個のときは、同じ条件での再実行（ばらつきの確認）として記録します。
 
-未コミットの変更があると実行しません。コミットしてから実行すれば「コミット1つ = 実験条件1つ」と対応し、後から `git show <コミットID>:dialog.py` で当時のコードを確認できます。
+未コミットの変更があると実行しません。コミットしてから実行すれば「コミット1つ = 実験条件1つ」と対応し、後から `git show <コミットID>:prompt/system.md` で当時のコードを確認できます。
 
 ### 2. 結果を読む・比べる
 
@@ -163,9 +164,9 @@ uv run python eval/compare.py logs/<実行>        # 指定した1回を表示
 
 | 種類 | 対象 | 例 |
 |---|---|---|
-| `prompt` | `dialog.py` のプロンプト・ゴールの focus 文 | `prompt/goal-rewrite` |
+| `prompt` | `prompt/` のプロンプト・`agent.py` のゴールの focus 文 | `prompt/goal-rewrite` |
 | `eval` | 評価ケース（`eval/cases2.yml`）・相談者 LLM・評価スクリプト | `eval/mio-persona` |
-| `app` | チャット画面（`app.py`）や処理の流れ | `app/history-display` |
+| `app` | チャット画面（`app.py`）や処理の流れ（`agent.py`） | `app/history-display` |
 | `docs` | README・メモ | `docs/branch-rules` |
 
 作業が終わったら `main` にマージし、ブランチはローカルと GitHub の両方から削除します。
