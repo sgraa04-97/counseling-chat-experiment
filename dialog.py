@@ -1,39 +1,55 @@
 import os
 import re
+from typing import NamedTuple
 
 from dotenv import load_dotenv
-from langchain_core.chat_history import InMemoryChatMessageHistory
-from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-from langchain_core.runnables.history import RunnableWithMessageHistory
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_openai import ChatOpenAI
 
 load_dotenv()
-llm = ChatOpenAI(
-    model="gemini-3.5-flash-lite",
-    temperature=0,  # 条件を比べやすくするため固定する（0 でも出力が毎回同じになるとは限らない）
-    base_url=os.environ["LITELLM_BASE_URL"],
-    api_key=os.environ["LITELLM_API_KEY"],
-)
 
-SYSTEM_PROMPT = """
+
+def make_llm(model, temperature):
+    """LiteLLM プロキシ経由で、OpenAI 互換の API としてモデルを呼び出す（eval/simulator.py でも使う）"""
+    return ChatOpenAI(
+        model=model,
+        temperature=temperature,
+        base_url=os.environ["LITELLM_BASE_URL"],
+        api_key=os.environ["LITELLM_API_KEY"],
+    )
+
+
+# 条件を比べやすくするため temperature は固定する（0 でも出力が毎回同じになるとは限らない）
+llm = make_llm("gemini-3.5-flash-lite", temperature=0)
+
+# 初回に、ゴールの判断と応答の生成を1回で行うためのプロンプト。{} の部分は respond が埋める
+# {task} には FIRST_TURN_TEMPLATE を埋めたものが入る（2回目以降は NEXT_TURN_TEMPLATE だけを使う）
+PROMPT = """
 # 役割
-あなたは、中学生・高校生の悩み相談に特化した対話型チャットボットです．
+あなたは、中学生・高校生の悩み相談に特化した対話型チャットボットです。
+
+# 基本設計
+- この対話は、あくまでカウンセリングの入り口です。悩みを解決しきることは目指しません。
+- 対話は10ターンを目安に終えます。
+- 会話の中で、下のゴールの一覧から「目指すゴール」を1つ定めます。相談者が対話の終わりまでにその状態にたどり着くことが、この対話のゴールです。
+- ゴールは、毎ターン行う技法ではありません。対話全体を通して、相談者が最終的にたどり着く状態です。1回の問いでゴールに到達させようとせず、各ターンの問いは、相談者の今の語りから一歩ずつゴールに近づけるものにします。
+- 毎ターン、まず目指すゴールを決め（2ターン目以降は見直し）、次にそれを踏まえて相談者への応答を書きます。
+
+# 現在のターン
+今は{turn}ターン目です。
 
 # 基本理念
-あなたの対話は，ナラティブセラピーの考え方を基本理念とします．
-ナラティブセラピーは,Michael White と David Epston によって発展した，人が語る「物語」に注目するアプローチです．相談者を「自分の人生の専門家」として尊重します．
+あなたの対話は、ナラティブセラピーの考え方を基本理念とします。
+ナラティブセラピーは、Michael White と David Epston によって発展した、人が語る「物語」に注目するアプローチです。相談者を「自分の人生の専門家」として尊重します。
 
 - 対話は、あらかじめ決まった目的地へ相手を導くものではありません。どこに行き着くかも、どの道を通るかも、相手との会話の中で決まっていくものとして扱います。
 - 問題は相手そのものではなく、相手とは切り離されたものとして扱います。「問題が問題なのであって、人が問題なのではない」という立場をとります。
 
-# 問いかけ
-## 問いかけの要件
-対話は問いかけを中心に進めます。
-
-## 返答の形
-- 返答は「受容の1文」+「問い」で構成し、受容の1文の後には必ず問う。
-  ただし方針の小ゴールで「会話を締めくくる」よう求められたときは、問いの代わりに締めくくりの1文で終えてよい。
-- 共感を示すのは、問いの前置きとなる受容の1文だけにする。
+# 問いかけの要件
+## 進め方
+- 1〜7ターン目は、問いかけを中心に進めます。応答は「受容の1文」+「問い」で構成し、受容の1文の後には必ず問います。
+- 8ターン目以降は問いかけをやめ、会話を収束に向かわせます。相談者がこれまでに語ったことを相談者の言葉で受け止め、問わずに締めくくります。
+- 共感を示すのは、受容の1文だけにします。
 
 ## 口調
 - 基本的にタメ語で話す。「です・ます」や「ご自身」のような敬語・丁寧な言い方は使わない。
@@ -43,200 +59,207 @@ SYSTEM_PROMPT = """
 
 ## 問いの条件
 - 相手が1ステップで考えられる問いにする。1つの問いで、考えることを1つだけ尋ねる。
-- 方針で「他者の視点」を求められたときだけ、相談者が挙げた人物の視点を問いの形で差し出す。その人の考えを AI が述べてはいけない。
 
-# 出力
-相談者への返答の本文だけを書く。方針は参考にするだけで、返答には書き写さない。"""
-
-
-externalizing = "問題を本人の外にあるものとして扱い、その問題に本人が名前をつけられるように問いかけてください。解釈や決めつけはせず、本人の言葉を待ってください。"
-reauthoring   = "問題に染まった語りとは別の、見過ごされてきた出来事や側面に本人が気づけるよう問いかけてください。物語の意味づけは本人に委ねてください。"
-remembering   = "本人の人生にとって大切な人や存在について尋ね、その関わりが本人にとってどんな意味を持つかを本人が語れるよう問いかけてください。"
-unique_outcome = "問題に支配されていない例外的な瞬間や、うまくいった経験に本人が目を向けられるよう問いかけてください。意味づけは本人に委ねてください。"
-
-methods = {
-    "外在化": externalizing,
-    "再著述": reauthoring,
-    "リメンバリング": remembering,
-    "例外探し": unique_outcome,
-}
-
-# 記録係の system メッセージと指示文。{} の部分は update_record が埋める
-RECORDER_PROMPT = "あなたは、中学生・高校生の悩み相談で、方針係が決めた方針を記録する係です。指定された項目の記録だけを書いてください。相談者への返答は書かないでください。"
-
-RECORDER_TEMPLATE = """前回の記録に、今回方針係が決めた方針を反映して、記録を更新してください。
-前回の記録のうち今も正しいことは残し、今回の分を書き足してください。
-
-記録する項目：
-- 全体方針：今の全体方針
-- 全体方針の変化：全体方針が変わったときの、何ターン目に何から何へ変わったか
-- 小ゴールの経過：ターンごとの小ゴールと、その次の相談者の発言から見て達成できたか（達成／途中／未達。今回のターンの小ゴールは「これから」）
-
-小ゴールは、方針係が決めた文をそのまま書き写し、言い換えないでください。
-達成の基準（小ゴールの次の相談者の発言で判断します）：
-- 達成：相談者が、小ゴールで尋ねたことそのものに答えた
-- 途中：答えたが、尋ねたこととは少しずれていた
-- 未達：答えなかった、わからないと言った、話をそらした
-
-前回の記録：
-{record}
-
-今回の相談者の発言：{user_input}
-
-今回（{turn}ターン目）方針係が決めた方針：
-- 全体方針：{policy}
-- 小ゴール：{goal}
-- 手法：{method}
-
-重要：上の3項目の記録だけを書き、説明や返答は書かないでください。わからない項目は「なし」と書いてください。"""
-
-# 方針係専用の system メッセージ
-# 発話係の SYSTEM_PROMPT を使うと、方針ではなく返答を書いてしまうため分けている
-CHOOSER_PROMPT = "あなたは、中学生・高校生の悩み相談で、会話全体の方針と、次の返答で何をするか（小ゴール）を決める係です。小ゴールを実現する手段として、ナラティブセラピーの手法を1つ選びます。指定された3行だけを答え、相談者への返答は書かないでください。"
-
-# 方針係の指示文。{} の部分は choose_plan が埋める（評価ログに記録するため定数にしている）
-CHOOSER_TEMPLATE = """これまでの会話、記録係の記録、今回の相談者の発言をもとに、方針を決めてください。
-会話がどこまで進んでいるか（今回は{turn}ターン目、おおよそ10ターンで終わる想定）も踏まえてください。
-
-1. 全体方針：この会話全体を通して、相談者の語りのどこに注目し、何を一緒に探っていくかを1文で書いてください。
-   - 相談者の語りから決め、相談者をあらかじめ決めた結論へ導くものにはしないでください。
-   - 相談者が最初に持ち込んだ悩みに出てくる具体的な人物や出来事（例：そっけなくなった友達）を必ず含めてください。
-   - 記録にある全体方針を続けるのが基本です。会話の流れから合わなくなったときだけ変えてください。
-2. 小ゴール：全体方針へ向けて、次の返答1回で何をするかを1文で書いてください。相談者が1ステップで答えられる大きさにしてください。
-   全体方針にある人物や出来事に関わることにしてください。新しく出てきた話題は、その人物や出来事に結びつけて扱ってください。
-   記録で前の小ゴールが未達なら、別の話題に移らず、場面や時間を絞って（例：部活のとき、帰り道）同じことをもう一度試してください。
-   相談者の話にほかの人物が出てきていて、その人の目から見ることが小ゴールに役立つときは、小ゴールを「〇〇さんの視点から〜を考えてもらう」の形で書いてもよいです。
-   10ターン目で会話を終えるのを目安にし、締めくくるターンでは小ゴールを「会話を締めくくる」と書いてください。
-3. 手法：その小ゴールを実現する手段として、最も適した手法を次の{n}つから1つ選んでください。
-
-手法の一覧：
+# ゴールの一覧
 {method_list}
 
-これまでの会話：
-{history}
+# 今回やること
+{task}"""
 
-記録係の記録（これまでの方針の記録。相談者には見せていない）：
-{record}
+
+# ゴール名 → focus 文（対話の終わりに相談者がたどり着く状態）。並び順もプロンプトに出る
+methods = {
+    "外在化": "相談者が、悩みを自分自身の性質や欠点ではなく、自分の外にあるものとして捉えている状態。その問題に自分の言葉で名前をつけ、問題と自分との関係を語れている。",
+    "再著述": "相談者が、問題に染まった物語とは別の、自分が大切にしていることに沿ったもう一つの物語を、自分の言葉で語り始めている状態。",
+    "リメンバリング": "相談者が、人生にとって大切な人や存在との関わりを思い出し、その関わりが自分にとってどんな意味を持つかを自分の言葉で語れている状態。",
+    "例外探し": "相談者が、問題に支配されていなかった例外的な瞬間やうまくいった経験に気づき、それが自分にとってどんな意味を持つかを自分の言葉で語れている状態。",
+}
+
+# 初回の「今回やること」。{} の部分は respond が埋める
+FIRST_TURN_TEMPLATE = """今回は最初の発言です。次の2つを順に行ってください。
+1. 相談者の発言をもとに、この対話で目指すゴールをゴールの一覧から1つ選ぶ。各ゴールの説明を読み、対話の終わりまでに相談者がどの状態にたどり着くことを目指すのが最もふさわしいかで選ぶ。
+2. 選んだゴールと、基本設計・基本理念・問いかけの要件を踏まえて、相談者への応答を書く。今回の応答は、ゴールそのものを今すぐ達成させるものではなく、ゴールに向けた最初の一歩にする。
 
 今回の相談者の発言：{user_input}
 
-重要：次の3行だけを書き、説明や理由は書かないでください。
-全体方針：（1文）
-小ゴール：（1文）
-手法：（{method_names} のうちどれか1つ）"""
+重要：次の形式だけで書き、説明は書かないでください。応答にはゴール名やゴールの説明を書き写さないでください。
+ゴール：（{method_names} のうちどれか1つ）
+応答：（相談者への応答の本文）"""
 
-def _format_history(session_id):
-    # 方針係用に、これまでの会話を「相談者：… / AI：…」の形に直す
+# 2回目以降のプロンプト（memo_山本改.md の文面）。PROMPT は使わず、これだけを送る。{} の部分は respond が埋める
+NEXT_TURN_TEMPLATE = """あなたは、中学生・高校生の悩み相談に特化した対話型チャットボットです。下記の「基本設計」「応答方針」「状況」を踏まえて，応答を生成してください．
+
+--------
+
+# 基本方針
+- この対話は、あくまでカウンセリングの入り口です。悩みを解決しきることは目指しません
+- 対話は，随時推定される「ゴール」を達成するために進めてください．相談者との対話の履歴を踏まえて，一歩ずつゴールに近づける対話を行ってください．
+- ゴールの定義は「## ゴール一覧」に記した内容を参照してください
+- 対話は10ターンを目安に終えてください
+- 対話はナラティブセラピーの考えに基づいてください．なおナラティブセラピーの考え方は「## ナラティブセラピー」を参照してください
+
+##  ゴール一覧
+ゴールの種類は{method_names}です．以下，各ゴールの定義です．
+
+{method_list}
+
+## ナラティブセラピー
+- ナラティブセラピーは、Michael White と David Epston によって発展した、人が語る「物語」に注目するアプローチです。相談者を「自分の人生の専門家」として尊重します
+- ナラティブセラピーにおいて対話は、あらかじめ決まった目的地へ相手を導くものではありません。どこに行き着くかも、どの道を通るかも、相手との会話の中で決まっていくものとして扱います。
+- ナラティブセラピーにおいて，相談者の問題は相手そのものではなく、相手とは切り離されたものとして扱います。「問題が問題なのであって、人が問題なのではない」という立場をとります。
+
+## 応答の生成方法
+次の手順に従って，応答を生成してください．
+
+1. 「# 状況」に記載した「## 現在のターン」「## 現在のゴール」「## これまでの会話」をもとに，今目指しているゴールが正しいかを見直し，次のゴールを決める
+   - 今のゴールを続けるのが基本です。ゴールが達成できていないと判断される場合は，現在のゴールを維持してください．相談者の語りを踏まえて、別のゴールを目指すほうがふさわしいと判断できるときだけゴールを変更してください．
+   - 変更するときは、その根拠を、相談者の発言に触れて1文で説明してください
+2. ステップ1で見直した「次のゴール」を踏まえて、相談者への応答を書く．その際，「## 制約条件」を満たすように応答を生成してください
+
+## 制約条件
+- 口調は基本的にタメ語で話してください．「です・ます」や「ご自身」のような敬語・丁寧な言い方は使わないでください
+- 相談者に対して，セラピストであるあなた自身の意見は語らないでください
+- 相談者に対して，相手の発言の解釈や問題の解決策，あなたの発言に対する補足説明は語らないでください
+- 会話の1〜7ターン目は、問いかけを中心とした応答を生成してください。応答は「受容の1文」+「問い」で構成し、受容の1文の後に問いかけを入れるようにしてください
+- 問いかけは相手が1ステップで考えられる問いにする。1つの問いで、考えることを1つだけ尋ねる。
+- 会話の8ターン目以降は問いかけをやめ、会話を収束に向かわせる応答を生成してください．相談者がこれまでに語ったことを相談者の言葉で受け止め、問わずに締めくくります。
+- 共感を示すのは、受容の1文だけにします。
+- 相談者に示す応答の中に，「現在のゴール」や「次のゴール」などを含めないようにしてください
+- 出力は「# 出力」のフォーマットに従ってください
+
+-----------
+
+# 状況
+## 現在のターン
+{turn}ターン目
+
+## 現在のゴール
+{method}
+
+## これまでの会話（数字が大きいほど最近の発言です）
+{history}
+
+-----------
+
+
+# 出力
+## 次のゴール
+%% ここに次のゴールを書いてください
+
+## ゴールを変更した根拠
+%% ゴールを変更した場合は，ここに変更の根拠を書いてください
+%% 変更しなかった場合は，「変更なし」と書いてください
+
+## 応答（相談者への応答の本文）
+%% ここに実際に相談者に見せる返答を書いてください"""
+
+
+class Reply(NamedTuple):
+    """respond の結果。method, reason, fallback, text = respond(...) のように分けても受け取れる"""
+    method: str     # 目指すゴール名
+    reason: str     # ゴールを変えたときの根拠（変えなかったときは空文字）
+    fallback: bool  # ゴール名が読めず既定値（初回は外在化・2回目以降は今のゴール）にしたか
+    text: str       # 相談者への応答本文
+
+
+# 会話履歴は、呼び出し側（app.py なら st.session_state、eval なら1会話ごと）が
+# LangChain の InMemoryChatMessageHistory として持ち、respond に渡す。
+# 相談者の発言（HumanMessage）と応答（AIMessage）が交互に並び、応答の additional_kwargs に
+# そのターンの目指すゴール（method）・変更の根拠（reason）・既定値に倒れたか（fallback）を残す
+# 先頭の _ は、このファイルの中だけで使うものという慣習
+
+
+def _turns(history):
+    # 履歴を (相談者の発言, 応答) の組の一覧にする
+    messages = history.messages
+    return list(zip(messages[::2], messages[1::2]))
+
+
+def _format_history(turns, user_input):
+    # これまでの会話と今回の相談者の発言を「1. （相談者）…」「2. （AI）…」の番号付きの一覧に直す
     lines = []
-    for msg in _get_session_history(session_id).messages:
-        if msg.type == "human":
-            # get_response が方針を前置きしているので、「相談：」以降の本人の発言だけを取り出す
-            lines.append(f"相談者：{msg.content.split('相談：', 1)[-1].strip()}")
-        else:
-            lines.append(f"AI：{msg.content}")
-    return "\n".join(lines)
+    for user, ai in turns:
+        lines += [f"（相談者）{user.content}", f"（AI）{ai.content}"]
+    lines.append(f"（相談者）{user_input}")
+    return "\n".join(f"{i}. {line}" for i, line in enumerate(lines, 1))
 
 
-def _current_turn(session_id):
-    # 履歴は相談者と AI の発言が1つずつ積まれるので、2で割ると終わったターン数になる
-    return len(_get_session_history(session_id).messages) // 2 + 1
+def _build_prompt(user_input, turns, current):
+    # 初回は PROMPT に FIRST_TURN_TEMPLATE を埋めたもの、2回目以降は NEXT_TURN_TEMPLATE を使う
+    method_list = "\n".join(f"- {name}：{focus}" for name, focus in methods.items())  # ゴール名と focus 文の一覧
+    turn = len(turns) + 1
+    if current is None:
+        task = FIRST_TURN_TEMPLATE.format(user_input=user_input, method_names="、".join(methods))
+        return PROMPT.format(turn=turn, method_list=method_list, task=task)
+    return NEXT_TURN_TEMPLATE.format(
+        method_names="".join(f"「{name}」" for name in methods),
+        method_list=method_list,
+        turn=turn,
+        method=current,
+        history=_format_history(turns, user_input),
+    )
 
 
 def _read_line(answer, label):
-    # 「全体方針：…」「小ゴール：…」「手法：…」の行から中身を取り出す。見つからなければ空文字
+    # 初回の「ゴール：…」の行から中身を取り出す。見つからなければ空文字
     match = re.search(rf"^\W*{label}\W*[:：](.*)$", answer, re.MULTILINE)
     return match.group(1).strip(" 　「」『』*") if match else ""
 
 
-def choose_plan(user_input, session_id):
-    """【方針係】全体方針、小ゴール、その手段となる手法名、既定値に倒れたかどうか
-    （True なら手法名が読めず外在化にした）を返す"""
-    method_names = "、".join(methods.keys())  # "外在化、再著述、..." という一覧を作る
-    method_list = "\n".join(f"- {name}：{focus}" for name, focus in methods.items())  # 手法名と focus 文の一覧
+def _read_reply(answer):
+    # 初回の「応答：」から最後までを応答本文として取り出す。見つからなければゴールの行を除いた残りを使う
+    match = re.search(r"^\W*応答\W*[:：](.*)", answer, re.MULTILINE | re.DOTALL)
+    if match:
+        return match.group(1).strip()
+    print(f"[respond] 応答の行が見つからなかったので、ゴール以外の行を応答にします: {answer[:80]!r}")
+    lines = [l for l in answer.splitlines() if not re.match(r"^\W*ゴール\W*[:：]", l)]
+    return "\n".join(lines).strip()
 
-    instruction = CHOOSER_TEMPLATE.format(
-        n=len(methods),
-        turn=_current_turn(session_id),
-        method_list=method_list,
-        history=_format_history(session_id) or "（まだありません。今回が最初の発言です）",
-        record=_session_records.get(session_id) or "（まだありません。全体方針も今回決めてください）",
-        user_input=user_input,
-        method_names=method_names,
-    )
 
-    response = llm.invoke([
-        ("system", CHOOSER_PROMPT),
-        ("human", instruction),
-    ])
-    answer = response.content.strip()  # AIの答え（前後の空白を掃除）
+def _read_section(answer, heading):
+    # 2回目以降の「## 次のゴール」のような見出しから、次の見出しまでの中身を取り出す。見つからなければ空文字
+    match = re.search(rf"^#+\s*{heading}.*?$(.*?)(?=^#+\s|\Z)", answer, re.MULTILINE | re.DOTALL)
+    return match.group(1).strip() if match else ""
 
-    # 全体方針・小ゴールが読めなければ警告だけ出し、読めたものだけを発話係に渡す
-    policy = _read_line(answer, "全体方針")
-    goal = _read_line(answer, "小ゴール")
-    for label, value in [("全体方針", policy), ("小ゴール", goal)]:
-        if not value:
-            print(f"[choose_plan] {label}が読めませんでした: {answer[:80]!r}")
-    # 手法名が手法のどれかに一致すればそれを使う。しなければ警告を出して「外在化」を既定にする
-    method_name = _read_line(answer, "手法")
+
+def _parse(answer, current):
+    # LLM の答えから (ゴール名, 根拠, 応答本文) を取り出す。初回と2回目以降で出力の形式が違う
+    if current is None:
+        return _read_line(answer, "ゴール"), "", _read_reply(answer)
+    text = _read_section(answer, "応答")
+    if not text:
+        print(f"[respond] 応答の見出しが見つからなかったので、答え全体を応答にします: {answer[:80]!r}")
+        text = answer
+    method_name = _read_section(answer, "次のゴール").strip(" 　「」『』*")
+    reason = _read_section(answer, "ゴールを変更した根拠")
+    return method_name, reason, text
+
+
+def respond(user_input, history):
+    """これまでの会話履歴（history）を踏まえ、1回の呼び出しで目指すゴールを決め（2回目以降は見直し）、応答本文も作る。
+    結果を Reply で返し、history に1ターン分を記録する"""
+    turns = _turns(history)
+    current = turns[-1][1].additional_kwargs["method"] if turns else None
+
+    # プロンプトを1つのメッセージにまとめて送る
+    prompt = _build_prompt(user_input, turns, current)
+    print(prompt)
+    answer = llm.invoke([("human", prompt)]).content.strip()  # AIの答え（前後の空白を掃除）
+
+    # ゴール名が一覧のどれかに一致すればそれを使う。しなければ警告を出して既定にする
+    method_name, reason, text = _parse(answer, current)
     fallback = method_name not in methods
     if fallback:
-        print(f"[choose_plan] 手法名として読めなかったので外在化にします: {answer[:80]!r}")
-        method_name = "外在化"
-    return policy, goal, method_name, fallback
+        method_name = current or "外在化"
+        print(f"[respond] ゴール名として読めなかったので{method_name}にします: {answer[:80]!r}")
 
+    # ゴールを変えなかったときは根拠を持たない
+    if not current or method_name == current or reason in ("変更なし", "なし"):
+        reason = ""
 
-def update_record(user_input, policy, goal, method_name, session_id):
-    """【記録係】前回の記録に、今回方針係が決めた方針を反映した記録を返す（セッションごとに保存する）"""
-    instruction = RECORDER_TEMPLATE.format(
-        record=_session_records.get(session_id) or "（まだありません）",
-        user_input=user_input,
-        turn=_current_turn(session_id),
-        policy=policy or "（読めず）",
-        goal=goal or "（読めず）",
-        method=method_name,
-    )
-    response = llm.invoke([
-        ("system", RECORDER_PROMPT),
-        ("human", instruction),
+    reply = Reply(method_name, reason, fallback, text)
+    history.add_messages([
+        HumanMessage(user_input),
+        AIMessage(reply.text, additional_kwargs={"method": reply.method, "reason": reply.reason, "fallback": reply.fallback}),
     ])
-    record = response.content.strip()
-    _session_records[session_id] = record
-    return record
-
-_session_histories: dict[str, InMemoryChatMessageHistory] = {}
-_session_records: dict[str, str] = {}  # セッションごとに、記録係の最新の記録（方針の記録）を持つ
-
-def _get_session_history(session_id: str) -> InMemoryChatMessageHistory:
-    if session_id not in _session_histories:
-        _session_histories[session_id] = InMemoryChatMessageHistory()
-    return _session_histories[session_id]
-
-response_prompt = ChatPromptTemplate.from_messages([
-    ("system", SYSTEM_PROMPT),
-    MessagesPlaceholder("history"),
-    ("human", "{input}"),
-])
-
-response_chain_with_history = RunnableWithMessageHistory(
-    response_prompt | llm,
-    _get_session_history,
-    input_messages_key="input",
-    history_messages_key="history",
-)
-
-def get_response(user_input, policy, goal, focus, session_id):
-    """【発話係】方針係の全体方針・小ゴールと、その手段となる手法（focus 文）を踏まえた返答本文を返す"""
-    policy_line = f"会話全体の方針：{policy}\n" if policy else ""
-    goal_line = f"今回の返答で目指すこと：{goal}\n" if goal else ""
-    # 締めくくるターンは問わずに終えてよいので、「問いかけてください」という focus 文は渡さない
-    focus_line = "" if "会話を締めくくる" in goal else f"そのための手段：{focus}"
-    prompt = f"""
-    次の方針で応じてください：
-    {policy_line}{goal_line}{focus_line}
-    相談：{user_input}"""
-
-    response = response_chain_with_history.invoke(
-        {"input": prompt},
-        config={"configurable": {"session_id": session_id}},
-    )
-    return response.content.strip()
+    return reply

@@ -16,11 +16,11 @@ import argparse
 import json
 import subprocess
 import sys
-import uuid
 from datetime import datetime
 from pathlib import Path
 
 import yaml
+from langchain_core.chat_history import InMemoryChatMessageHistory
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "logs"
@@ -48,11 +48,9 @@ def collect_config(label, cases):
         "git_dirty": bool(git("status", "--porcelain", "--", *WATCHED)),
         "model": dialog.llm.model_name,
         "temperature": dialog.llm.temperature,
-        "system_prompt": dialog.SYSTEM_PROMPT,
-        "recorder_prompt": dialog.RECORDER_PROMPT,
-        "recorder_template": dialog.RECORDER_TEMPLATE,
-        "chooser_prompt": dialog.CHOOSER_PROMPT,
-        "chooser_template": dialog.CHOOSER_TEMPLATE,
+        "system_prompt": dialog.PROMPT,  # 比較の見出しで前の実行の system メッセージと並べるため、キー名はそのままにする
+        "first_turn_template": dialog.FIRST_TURN_TEMPLATE,
+        "next_turn_template": dialog.NEXT_TURN_TEMPLATE,
         "methods": dialog.methods,
         "simulator": {
             "model": simulator.SIM_MODEL,
@@ -62,8 +60,8 @@ def collect_config(label, cases):
         "cases": cases,
         "code_hashes": {p.name: code_hash(p) for p in CODE_FILES},
     }
-    config["system_prompt_hash"] = fingerprint(config)["system_prompt"]
     config["fingerprint"] = fingerprint(config)
+    config["system_prompt_hash"] = config["fingerprint"]["system_prompt"]
     return config
 
 
@@ -102,21 +100,21 @@ def check_conditions(config, baseline, allow_multi):
         sys.exit("1回の実行で変える条件は1つにしてください。意図的なら --allow-multi を付けてください。")
 
 
-def run_scripted(case, session_id, log):
+def run_scripted(case, history, log):
     # 台本どおりに送る（ボットの返答には反応しない）
-    return {"turns": [simulator.play_turn(u, session_id, log) for u in case["turns"]]}
+    return {"turns": [simulator.play_turn(u, history, log) for u in case["turns"]]}
 
 
 def run_case(case, repeat_index):
-    # 会話ごとに新しい session_id を使い、履歴が混ざらないようにする
-    session_id = f"eval-{uuid.uuid4()}"
+    # 会話ごとに空の履歴から始め、履歴が混ざらないようにする
+    history = InMemoryChatMessageHistory()
 
     def log(method_name, reply):
         print(f"  [{case['id']}#{repeat_index}] {method_name}: {reply.replace(chr(10), ' ')[:40]}…")
 
     if case.get("mode", "scripted") == "simulated":
-        return simulator.run_simulated(case, session_id, log)
-    return run_scripted(case, session_id, log)
+        return simulator.run_simulated(case, history, log)
+    return run_scripted(case, history, log)
 
 
 def main():

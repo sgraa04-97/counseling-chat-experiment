@@ -1,12 +1,8 @@
 """LLM に相談者を演じさせ、ボットの返答に応じて次の発言を作る。
 
 cases.yaml の mode: simulated のケースで使う。相談者 LLM に渡すのはボットの返答だけで、
-記録係の記録や方針係の方針・手法名は見せない。
+目指すゴールやその根拠は見せない。
 """
-
-import os
-
-from langchain_openai import ChatOpenAI
 
 import dialog
 
@@ -40,12 +36,7 @@ SIM_PROMPT = """あなたは、悩み相談チャットに相談しに来た中�
 
 相談相手の最後の発言に、あなたとして返してください。発言だけを出力してください。"""
 
-sim_llm = ChatOpenAI(
-    model=SIM_MODEL,
-    temperature=SIM_TEMPERATURE,
-    base_url=os.environ["LITELLM_BASE_URL"],
-    api_key=os.environ["LITELLM_API_KEY"],
-)
+sim_llm = dialog.make_llm(SIM_MODEL, SIM_TEMPERATURE)
 
 
 def _bullets(items):
@@ -67,24 +58,20 @@ def next_utterance(case, turns):
     return text.replace(END_MARK, "").strip(), ended
 
 
-def play_turn(user_input, session_id, log):
-    """相談者の発言1つに対して方針決め・記録・返答を行い、1ターン分の記録を返す（台本ケースでも使う）"""
-    policy, goal, method_name, fallback = dialog.choose_plan(user_input, session_id)
-    record = dialog.update_record(user_input, policy, goal, method_name, session_id)
-    reply = dialog.get_response(user_input, policy, goal, dialog.methods[method_name], session_id)
-    log(method_name, reply)
+def play_turn(user_input, history, log):
+    """相談者の発言1つに対してゴールの判断と返答を行い、1ターン分の記録を返す（台本ケースでも使う）"""
+    reply = dialog.respond(user_input, history)
+    log(reply.method, reply.text)
     return {
         "user": user_input,
-        "record": record,
-        "policy": policy,
-        "goal": goal,
-        "method": method_name,
-        "method_fallback": fallback,
-        "reply": reply,
+        "method": reply.method,
+        "reason": reply.reason,
+        "method_fallback": reply.fallback,
+        "reply": reply.text,
     }
 
 
-def run_simulated(case, session_id, log):
+def run_simulated(case, history, log):
     """opening から始め、相談者が [終了] と言うか max_turns に達するまで会話する。
     min_turns に達するまでの [終了] は無視し、その発言をそのままボットに送る"""
     turns = []
@@ -93,7 +80,7 @@ def run_simulated(case, session_id, log):
     closing = None
     ignored_ends = 0
     while True:
-        turns.append(play_turn(user_input, session_id, log))
+        turns.append(play_turn(user_input, history, log))
         if len(turns) >= case.get("max_turns", 10):
             break
         user_input, ended = next_utterance(case, turns)

@@ -10,7 +10,7 @@ import json
 
 # コードの hash から外すモジュール直下の名前（プロンプトや設定は別の条件として数えるため）
 PROMPT_NAMES = {
-    "SYSTEM_PROMPT", "RECORDER_PROMPT", "RECORDER_TEMPLATE", "CHOOSER_PROMPT", "CHOOSER_TEMPLATE", "methods", "llm",
+    "PROMPT", "FIRST_TURN_TEMPLATE", "NEXT_TURN_TEMPLATE", "methods", "llm",
     "SIM_PROMPT", "SIM_MODEL", "SIM_TEMPERATURE", "sim_llm",
 }
 
@@ -48,7 +48,6 @@ def code_hash(path):
 def fingerprint(config):
     fp = {
         "system_prompt": sha(config["system_prompt"]),
-        "chooser_prompt": sha(config["chooser_prompt"] + config["chooser_template"]),
         "method_set": "、".join(config["methods"]),  # 並び順も選ばれやすさに効くので順番ごと比べる
         "bot_model": config["model"],
         "bot_temperature": config["temperature"],
@@ -56,10 +55,10 @@ def fingerprint(config):
         "sim_temperature": config["simulator"]["temperature"],
         "sim_prompt": sha(config["simulator"]["prompt"]),
         "code": sha(json.dumps(config["code_hashes"], sort_keys=True)),
+        # 手法の判断と応答生成を1回の呼び出しにまとめてからの条件
+        # （古い実行の指紋には無いが、両方にある条件だけ比べるので数えない）
+        "turn_prompt": sha(config["first_turn_template"] + config["next_turn_template"]),
     }
-    # 記録係が無かった頃の実行には無い条件（両方にある条件だけ比べるので、そのときは数えない）
-    if "recorder_prompt" in config:
-        fp["recorder_prompt"] = sha(config["recorder_prompt"] + config["recorder_template"])
     for name, focus in config["methods"].items():
         fp[f"method:{name}"] = sha(focus)
     for case in config["cases"]:
