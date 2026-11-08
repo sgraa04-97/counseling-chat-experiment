@@ -16,7 +16,7 @@ load_dotenv()
 BASE_DIR = Path(__file__).parent
 
 # 条件を比べやすくするため temperature は固定する（0 でも出力が毎回同じになるとは限らない）
-MODEL = "gemini-3.7-flash"
+MODEL = "gemini-3.8-flash"
 TEMPERATURE = 0
 
 # ゴール名 → focus 文（対話の終わりに相談者がたどり着く状態）。並び順もプロンプトに出る
