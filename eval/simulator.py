@@ -4,7 +4,7 @@ cases2.yml の mode: simulated のケースで使う。相談者 LLM に渡す�
 目指すゴールやその根拠は見せない。
 """
 
-import dialog
+import agent
 
 SIM_MODEL = "gemini-3.5-flash-lite"
 SIM_TEMPERATURE = 0.7  # 0 にすると毎回同じ相談者になり、--repeat の意味が薄れるため少し揺らす
@@ -36,7 +36,7 @@ SIM_PROMPT = """あなたは、悩み相談チャットに相談しに来た中�
 
 相談相手の最後の発言に、あなたとして返してください。発言だけを出力してください。"""
 
-sim_llm = dialog.make_llm(SIM_MODEL, SIM_TEMPERATURE)
+sim_llm = agent.make_llm(SIM_MODEL, SIM_TEMPERATURE)
 
 
 def _bullets(items):
@@ -60,7 +60,7 @@ def next_utterance(case, turns):
 
 def play_turn(user_input, history, log):
     """相談者の発言1つに対してゴールの判断と返答を行い、1ターン分の記録を返す（台本ケースでも使う）"""
-    reply = dialog.respond(user_input, history)
+    reply = agent.respond(user_input, history)
     log(reply.method, reply.text)
     return {
         "user": user_input,
