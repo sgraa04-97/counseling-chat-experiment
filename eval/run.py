@@ -50,6 +50,7 @@ def collect_config(label, cases):
         "temperature": agent.llm.temperature,
         "system_prompt": agent.SYSTEM_PROMPT,  # prompt/system.md にゴールの一覧を埋めたもの
         "user_prompt_template": agent.USER_PROMPT_TEMPLATE,  # prompt/user.md（毎ターンの状況と出力の指示）
+        "extract_prompt": agent.EXTRACT_PROMPT_TEMPLATE,  # prompt/extract.md（関係の図に載せる人物・関係の抜き出し）
         "methods": agent.methods,
         "simulator": {
             "model": simulator.SIM_MODEL,
