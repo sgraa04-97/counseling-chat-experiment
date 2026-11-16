@@ -1,10 +1,9 @@
 #streamlitは送信ボタンを押すたびに１行目から実行される
 import streamlit as st
-import streamlit.components.v1 as components
 from langchain_core.chat_history import InMemoryChatMessageHistory
 
 import agent
-from relation_view import estimate_height, to_html
+import visualizer
 
 
 def show_reply(method, reason, text):
@@ -13,26 +12,23 @@ def show_reply(method, reason, text):
     st.write(text)
 
 
-def current_relation_map(history):
-    """履歴の最後の応答に残っている図（まだ無ければ空の図）"""
-    messages = history.messages
-    return (messages[-1].additional_kwargs.get("relation_map") if messages else None) or agent.empty_relation_map()
-
-
 st.set_page_config(layout="wide")
-# 図の列を画面に固定する（チャットをスクロールしても図が見えたままにする）
+# イラストの列を画面に固定する（チャットをスクロールしてもイラストが見えたままにする）
 st.markdown("""<style>
-[data-testid="stColumn"]:has(.st-key-relation_map) {
+[data-testid="stColumn"]:has(.st-key-illustration) {
   position: sticky; top: 3.75rem; align-self: flex-start;
 }
 </style>""", unsafe_allow_html=True)
 st.title("カウンセリングチャット")
 
-# 初回だけ、このブラウザセッション用の空の会話履歴を用意する（図は履歴の応答に残る）
+# 初回だけ、このブラウザセッション用の空の会話履歴を用意する
 if "history" not in st.session_state:
     st.session_state.history = InMemoryChatMessageHistory()
+# 振り返りのイラスト（PNG のバイト列）。まだ無ければ None
+if "illustration" not in st.session_state:
+    st.session_state.illustration = None
 
-chat_col, map_col = st.columns([3, 2])
+chat_col, illustration_col = st.columns([3, 2])
 
 # 入力欄は画面の下に固定される
 user_input = st.chat_input("メッセージを入力")
@@ -55,11 +51,20 @@ with chat_col:
         # AIに返事を作ってもらう
         with st.chat_message("assistant"):
             with st.spinner("考えています…"):
-                # 今の図に今回の発言から人物と言葉を足し、その図を踏まえて目指すゴールを決め、返事も作る
+                # 1回の呼び出しで、目指すゴールを決め（2ターン目以降は見直し、変えたときは根拠も出す）返事も作る
                 reply = agent.respond(user_input, st.session_state.history)
             show_reply(reply.method, reply.reason, reply.text)
 
-# チャットの処理（図の更新）が済んでから描く
-with map_col, st.container(key="relation_map"):
-    m = current_relation_map(st.session_state.history)
-    components.html(to_html(m), height=estimate_height(m), scrolling=True)
+# 返事を見せてから描く
+with illustration_col, st.container(key="illustration"):
+    st.subheader("振り返りのイラスト")
+    if user_input:
+        # 対話ログ全体をもとにイラストを生成・更新する（新しい情報が無ければ前回の画像のまま）
+        with st.spinner("イラストを描いています…"):
+            st.session_state.illustration, _ = visualizer.update_illustration(
+                st.session_state.history.messages, st.session_state.illustration,
+            )
+    if st.session_state.illustration:
+        st.image(st.session_state.illustration, width="stretch")
+    else:
+        st.caption("相談を始めると、ここにイラストが描かれます")

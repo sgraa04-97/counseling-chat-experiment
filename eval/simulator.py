@@ -61,7 +61,6 @@ def play_turn(user_input, history, log):
         "reason": reply.reason,
         "method_fallback": reply.fallback,
         "reply": reply.text,
-        "relation_map": reply.relation_map,
     }
 
 

@@ -14,16 +14,17 @@
    - 履歴は LangChain の `InMemoryChatMessageHistory` で会話ごとに持ち、`respond` に渡す（チャット画面では `st.session_state`、評価では1会話ごとに新しく作る）。相談者の発言を `HumanMessage`、応答を `AIMessage` として記録し、そのターンの目指すゴール・変更の根拠・既定値に倒れたかを `AIMessage` の `additional_kwargs` に残す
    - 履歴はチャットメッセージとしてではなく、「0. [user] …」「1. [assistant] …」の番号付きのテキストにして `prompt/user.md` に埋め込む
 
-### 関係の図
+### 振り返りのイラスト
 
-対話中に相談者が語った人物と、その人について話した言葉を、グラフィックレコーディング風のノートにまとめ、相談者と一緒に見ながら対話を進めます。図の目的は、相談者が自分の状況を冷静に捉え直すことで、図の人物と話すよう促すことはしません。
+応答のあと、対話ログ全体から相談者の考え・感情・対人関係・気づき・今後の方向性を、グラフィックファシリテーション風の横長の1枚絵にします（`visualizer.py`）。
 
-- 毎ターン、応答を作る前に別の呼び出し（`extract_agent`、`prompt/extract.md`）で、最新の発言からまだ図に無い人物（呼び方・当事者か）と言葉（誰についてか・言葉）を、新しい解釈を足さずに短くまとめて図に足す（`merge_extraction`）。「誰について」は「自分」「2人の間」（自分と当事者の間のこと）か人物の呼び方
-- 更新した図を `prompt/user.md` に埋めて応答を作る。当事者しかいなければ「このことを他に知っている人はいる？」と問う
-- 図は `{"people": [{"label", "is_target"}], "notes": [{"about", "text"}]}` の辞書で、`Reply.relation_map` と `AIMessage` の `additional_kwargs["relation_map"]` に残る
-- チャット画面では右側に図（左に自分・右に当事者・中央に2人の間のこと、話に出てきたほかの人物は下に枠が増える）が出る。図の列は画面に固定され、チャットをスクロールしても見えたままになる
+- まず返答用の LLM（`agent.py` の `MODEL`）に、描き直すか（`update`）と画像の指示文（`image_prompt`）を決めてもらう（`plan_illustration`）。システムプロンプトは `prompt/visualize.md` をそのまま渡し、対話ログと前回画像の有無は `prompt/visualize_user.md` に埋めて送る。前回画像があれば入力画像として添付する
+- 描き直すときは、指示文で画像モデル（`visualizer.py` の `IMAGE_MODEL`、今は `gpt-image-2.5-flare`、サイズ `1536x1024`）を直接呼ぶ（`draw`）。前回画像があれば、それを下敷きに編集する（`images.edit`）
+- 画像モデルは Responses API の `model` には指定できず、Gemini からは OpenAI の画像生成ツールを呼べないため、判断と描画を2回の呼び出しに分けている
+- 描き直さないと判断したときは、前回の画像をそのまま使う
+- 画像は `st.session_state.illustration` にだけ持つ（会話履歴や評価の記録には残さない）。チャット画面の右側に出る。イラストの列は画面に固定され、チャットをスクロールしても見えたままになる
 
-LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出しています（モデルは `agent.py` の `MODEL`、今は `gemini-3.5-flash-lite`）。
+LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出しています（モデルは `agent.py` の `MODEL`、今は `gemini-3.8-flash`）。
 
 ## ファイル構成
 
@@ -31,10 +32,11 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
 |---|---|
 | `agent.py` | モデルの設定、4つのゴールの focus 文（到達状態の説明）、出力の形（`CounselingOutput`）、エージェントの作成、ゴールの判断・応答生成の処理（`respond`）、LLM の作成（`make_llm`）。直接実行するとターミナルで会話できる |
 | `prompt/system.md` | システムプロンプト（基本方針・ゴール一覧・ナラティブセラピー・応答の生成方法・制約条件）。ゴール一覧の `{goal_names}` `{goal_list}` は `agent.py` の `methods` から埋める |
-| `prompt/extract.md` | 関係の図に載せる人物・関係を、最新の発言から抜き出すプロンプト |
 | `prompt/user.md` | 毎ターン送るプロンプト（現在のターン・現在のゴール・これまでの会話と、出力の指示） |
-| `app.py` | Streamlit のチャット画面（左にチャット、右に関係の図（`relation_view.py`）。`st.session_state` に持つ会話履歴から画面を描き直し、図は履歴の最後の応答に残っているものを描く） |
-| `relation_view.py` | 関係の図を、グラフィックレコーディング風のノート（HTML）にする（自分・当事者・2人の間と、ほかの人物ごとの枠に、言葉を箇条書きで入れる） |
+| `prompt/visualize.md` | 振り返りのイラストを描き直すかどうかと、画像の指示文を返答用の LLM に決めてもらうシステムプロンプト |
+| `prompt/visualize_user.md` | イラストの指示文を作る LLM に毎ターン送るプロンプト（対話ログ全体と前回画像の有無） |
+| `visualizer.py` | 対話ログから振り返りのイラストを生成・更新する（`update_illustration`） |
+| `app.py` | Streamlit のチャット画面（左にチャット、右に振り返りのイラスト（`visualizer.py`）。`st.session_state` に持つ会話履歴から画面を描き直す） |
 | `eval/cases2.yml` | 評価用の相談ケース（発話の台本、または相談者 LLM の設定） |
 | `eval/run.py` | ケースを実際に流し、構成と出力を `logs/` に記録する。実行前に、変わった条件を基準の実行と比べる |
 | `eval/simulator.py` | 相談者を演じる LLM。ボットの返答に応じて次の発言を作る |

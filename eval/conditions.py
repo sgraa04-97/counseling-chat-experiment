@@ -11,7 +11,6 @@ import json
 # コードの hash から外すモジュール直下の名前（プロンプトや設定は別の条件として数えるため）
 PROMPT_NAMES = {
     "MODEL", "TEMPERATURE", "SYSTEM_PROMPT", "USER_PROMPT_TEMPLATE", "methods", "llm", "counseling_agent",
-    "EXTRACT_PROMPT_TEMPLATE", "extract_agent", "SELF",
     "SIM_PROMPT", "SIM_MODEL", "SIM_TEMPERATURE", "sim_llm",
 }
 
@@ -58,7 +57,6 @@ def fingerprint(config):
         "code": sha(json.dumps(config["code_hashes"], sort_keys=True)),
         # 毎ターン送る prompt/user.md（dialog.py の頃は初回用と2回目以降用のテンプレートを合わせた hash）
         "turn_prompt": sha(config["user_prompt_template"]),
-        "extract_prompt": sha(config.get("extract_prompt", "")),
     }
     for name, focus in config["methods"].items():
         fp[f"method:{name}"] = sha(focus)

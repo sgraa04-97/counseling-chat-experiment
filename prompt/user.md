@@ -5,9 +5,6 @@
 ## 現在のゴール
 {current_goal}
 
-## 関係の図（相談者と一緒に見ている図）
-{relation_map}
-
 ## これまでの会話（番号が大きいほど最新の発話）
 {conversation_history}
 
