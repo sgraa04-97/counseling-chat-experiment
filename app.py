@@ -1,6 +1,9 @@
 #streamlitは送信ボタンを押すたびに１行目から実行される
+from concurrent.futures import ThreadPoolExecutor
+
 import streamlit as st
 from langchain_core.chat_history import InMemoryChatMessageHistory
+from langchain_core.messages import HumanMessage
 
 import agent
 import visualizer
@@ -33,6 +36,17 @@ chat_col, illustration_col = st.columns([3, 2])
 # 入力欄は画面の下に固定される
 user_input = st.chat_input("メッセージを入力")
 
+# 送信されたら、返事を待たずにイラストを描き始める（返事づくりと並行して進む）
+# respond が履歴を書き換える前に、これまでの履歴＋今回の発言をコピーして渡す
+# スレッドの中では API を呼ぶだけで、st.* や st.session_state には触らない
+image_future = None
+if user_input:
+    image_future = ThreadPoolExecutor(max_workers=1).submit(
+        visualizer.update_illustration,
+        [*st.session_state.history.messages, HumanMessage(user_input)],
+        st.session_state.illustration,
+    )
+
 with chat_col:
     # これまでの履歴をすべて描き直す
     for msg in st.session_state.history.messages:
@@ -55,15 +69,13 @@ with chat_col:
                 reply = agent.respond(user_input, st.session_state.history)
             show_reply(reply.method, reply.reason, reply.text)
 
-# 返事を見せてから描く
+# 返事を見せてから、並行して描いていたイラストを受け取って出す
 with illustration_col, st.container(key="illustration"):
     st.subheader("振り返りのイラスト")
-    if user_input:
-        # 対話ログ全体をもとにイラストを生成・更新する（新しい情報が無ければ前回の画像のまま）
+    if image_future:
+        # 今回の発言までの対話ログをもとに生成・更新したもの（新しい情報が無ければ前回の画像のまま）
         with st.spinner("イラストを描いています…"):
-            st.session_state.illustration, _ = visualizer.update_illustration(
-                st.session_state.history.messages, st.session_state.illustration,
-            )
+            st.session_state.illustration, _ = image_future.result()
     if st.session_state.illustration:
         st.image(st.session_state.illustration, width="stretch")
     else:
