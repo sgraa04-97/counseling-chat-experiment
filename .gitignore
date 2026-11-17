@@ -16,3 +16,6 @@ wheels/
 # OS / Jupyter
 .DS_Store
 .ipynb_checkpoints/
+
+# チャット画面の対話の記録（相談の中身が入るので GitHub には上げない）
+logs/app/

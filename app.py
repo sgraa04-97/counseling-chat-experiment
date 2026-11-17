@@ -2,8 +2,10 @@
 
 Streamlit は送信ボタンを押すたびに1行目から実行し直すので、会話履歴とイラストは st.session_state に持ち、
 毎回そこから画面を描き直す。
+対話は1ターンごとに logs/app/ に記録し（chat_log.py）、開発者用の閲覧サイト（dev_viewer.py）で読み返せる。
 """
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import streamlit as st
@@ -11,22 +13,12 @@ from langchain_core.chat_history import InMemoryChatMessageHistory
 from langchain_core.messages import HumanMessage
 
 import agent
+import chat_log
 import visualizer
+from ui import pin_illustration_column, show_reply
 
-
-def show_reply(method, reason, text):
-    """ゴールと変更の根拠を小さく表示してから、返事を出す"""
-    st.caption(f"目指すゴール：{method}" + (f" ／ 変更の根拠：{reason}" if reason else ""))
-    st.write(text)
-
-
-st.set_page_config(layout="wide")
-# イラストの列を画面に固定する（チャットをスクロールしてもイラストが見えたままにする）
-st.markdown("""<style>
-[data-testid="stColumn"]:has(.st-key-illustration) {
-  position: sticky; top: 3.75rem; align-self: flex-start;
-}
-</style>""", unsafe_allow_html=True)
+st.set_page_config(page_title="カウンセリングチャット", layout="wide")
+pin_illustration_column()
 st.title("カウンセリングチャット")
 
 # 初回だけ、このブラウザセッション用の空の会話履歴を用意する
@@ -35,11 +27,18 @@ if "history" not in st.session_state:
 # 振り返りのイラスト（PNG のバイト列）。まだ無ければ None
 if "illustration" not in st.session_state:
     st.session_state.illustration = None
+# この対話を記録するフォルダ。最初の発言を送ったときに作る（開いただけの画面は記録しない）
+if "log_dir" not in st.session_state:
+    st.session_state.log_dir = None
 
 chat_col, illustration_col = st.columns([3, 2])
 
 # 入力欄は画面の下に固定される
-user_input = st.chat_input("メッセージを入力")
+# 送信したら、返事とイラストがそろって記録を書き終える（このスクリプトの実行が終わる）まで入力できなくする。
+# 途中で次の発言を送ると Streamlit が実行をやり直し、描いていたイラストとこのターンの記録が失われるため
+user_input = st.chat_input("メッセージを入力", submit_mode="disable")
+if user_input and st.session_state.log_dir is None:
+    st.session_state.log_dir = chat_log.start_session()
 
 # 相談者の発言が ILLUSTRATION_EVERY 回目ごと（3, 6, 9…回目）に、送信された時点で
 # 返事を待たずにイラストを描き始める（返事づくりと並行して進む）
@@ -76,17 +75,39 @@ with chat_col:
         with st.chat_message("assistant"):
             with st.spinner("考えています…"):
                 # 1回の呼び出しで、目指すゴールを決め（2ターン目以降は見直し、変えたときは根拠も出す）返事も作る
+                start = time.perf_counter()
                 reply = agent.respond(user_input, st.session_state.history)
+                reply_seconds = time.perf_counter() - start
             show_reply(reply.method, reply.reason, reply.text)
 
+        # イラストを描いている間は入力欄が使えないので、その理由を返事のすぐ下に出す（描き終わったら消す）
+        wait_notice = st.empty()
+        if image_future:
+            wait_notice.info("振り返りのイラストを描いています。描き終わると、次のメッセージを送れます。",
+                             icon=":material/palette:")
+
 # 返事を見せてから、並行して描いていたイラストを受け取って出す
+illustration = illustration_error = None
 with illustration_col, st.container(key="illustration"):
     st.subheader("振り返りのイラスト")
     if image_future:
         # 今回の発言までの対話ログをもとに生成・更新したもの（新しい情報が無ければ前回の画像のまま）
+        # 描けなかったときも、前回の画像のままにして、このターンの記録は残す
         with st.spinner("イラストを描いています…"):
-            st.session_state.illustration = image_future.result()
+            try:
+                illustration = image_future.result()
+                st.session_state.illustration = illustration.image
+            except Exception as e:
+                illustration_error = repr(e)
+                print(f"[app] イラストを描けませんでした: {illustration_error}")
+                st.error(f"イラストを描けませんでした：{e}")
+        wait_notice.empty()
     if st.session_state.illustration:
         st.image(st.session_state.illustration, width="stretch")
     else:
         st.caption(f"{visualizer.ILLUSTRATION_EVERY}回話すごとに、ここにイラストが描かれます")
+
+# 返事とイラストがそろってから、このターンを記録する
+if user_input:
+    chat_log.append_turn(st.session_state.log_dir, user_turn, user_input, reply, reply_seconds,
+                         illustration, illustration_error)

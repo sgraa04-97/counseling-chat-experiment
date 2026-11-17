@@ -8,6 +8,8 @@
 """
 
 import base64
+import time
+from typing import NamedTuple
 
 from openai import OpenAI
 from pydantic import BaseModel, Field
@@ -58,7 +60,8 @@ def format_conversation_log(messages):
 
 
 def plan_illustration(messages, previous_image=None):
-    """返答用の LLM に、描き直すかどうかと画像の指示文を決めてもらう（IllustrationPlan で返す）"""
+    """返答用の LLM に、描き直すかどうかと画像の指示文を決めてもらう。
+    (IllustrationPlan, 送ったユーザープロンプト) を返す"""
     user_text = USER_PROMPT_TEMPLATE.format(
         conversation_log=format_conversation_log(messages),
         previous_image="前回画像あり：添付した画像が，このチャットで直前に生成した画像です" if previous_image else "前回画像なし",
@@ -69,13 +72,12 @@ def plan_illustration(messages, previous_image=None):
     if previous_image:
         b64 = base64.b64encode(previous_image).decode()
         content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
-    return agent.ask_agent(plan_agent, content)
+    return agent.ask_agent(plan_agent, content), user_text
 
 
 def draw(image_prompt, previous_image=None):
-    """指示文で画像モデルを呼び、PNG のバイト列を返す。前回画像があれば、それを下敷きに編集する。
-    指示文の後ろには、いつも構成の指定（LAYOUT）を付け足す"""
-    image_prompt = f"{image_prompt}\n\n{LAYOUT}"
+    """画像モデルに渡す指示文（構成の指定まで付けた全文）で画像モデルを呼び、PNG のバイト列を返す。
+    前回画像があれば、それを下敷きに編集する"""
     print(f"[visualizer] 画像モデルに渡すプロンプト（{'前回画像を編集' if previous_image else '新規に生成'}）:\n{image_prompt}\n")
     if previous_image:
         result = client.images.edit(
@@ -89,12 +91,29 @@ def draw(image_prompt, previous_image=None):
     return base64.b64decode(result.data[0].b64_json)
 
 
+class Illustration(NamedTuple):
+    """update_illustration の結果。画像と、そのときのプロンプト（チャットの記録に残す）"""
+    image: bytes | None  # 表示する画像（描き直さなかったときは前回の画像、まだ無ければ None）
+    redrawn: bool        # 今回、新しく描いた・描き変えたか
+    plan_prompt: str     # 指示文を作る LLM に送ったユーザープロンプト
+    image_prompt: str    # 画像モデルに渡した指示文（構成の指定まで付けた全文）。描かなかったときは空文字
+    edited: bool         # 前回画像を下敷きに編集したか（新規に生成したときは False）
+    plan_seconds: float  # 指示文を作る LLM が答えるまでにかかった秒数
+    draw_seconds: float  # 画像モデルが描き終わるまでにかかった秒数（描かなかったときは 0）
+
+
 def update_illustration(messages, previous_image=None):
-    """会話履歴（messages）から、イラストを生成・更新する。
-    previous_image は前回の画像（PNG のバイト列）。戻り値は画像のバイト列（まだ描くものが無ければ None）。
-    描き直さないときは previous_image をそのまま返す"""
-    plan = plan_illustration(messages, previous_image)
+    """会話履歴（messages）から、イラストを生成・更新し、Illustration で返す。
+    previous_image は前回の画像（PNG のバイト列）。描き直さないときは previous_image をそのまま返す"""
+    start = time.perf_counter()
+    plan, plan_prompt = plan_illustration(messages, previous_image)
+    plan_seconds = time.perf_counter() - start
     # 前回画像が無いのに描かないと判断されたときも、まだ描くものが無いとみなしてそのままにする
     if not plan.update or not plan.image_prompt.strip():
-        return previous_image
-    return draw(plan.image_prompt, previous_image)
+        return Illustration(previous_image, False, plan_prompt, "", False, plan_seconds, 0.0)
+    # 指示文の後ろには、いつも構成の指定（LAYOUT）を付け足す
+    image_prompt = f"{plan.image_prompt}\n\n{LAYOUT}"
+    start = time.perf_counter()
+    image = draw(image_prompt, previous_image)
+    return Illustration(image, True, plan_prompt, image_prompt, previous_image is not None,
+                        plan_seconds, time.perf_counter() - start)

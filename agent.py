@@ -41,11 +41,13 @@ class CounselingOutput(BaseModel):
 
 
 class Reply(NamedTuple):
-    """respond の結果。method, reason, fallback, text = respond(...) のように分けても受け取れる"""
+    """respond の結果。reply.method のように名前で取り出す"""
     method: str     # 目指すゴール名
     reason: str     # ゴールを変えたときの根拠（変えなかったときは空文字）
     fallback: bool  # ゴール名が一覧に無く既定値（初回は外在化・2回目以降は今のゴール）にしたか
     text: str       # 相談者への応答本文
+    prompt: str     # LLM に送ったユーザープロンプト（prompt/user.md に今の状況を埋めたもの）
+    output: dict    # LLM の出力そのまま（CounselingOutput。ゴール名の補正や根拠の整理をする前）
 
 
 def load_prompt(file_name):
@@ -135,7 +137,7 @@ def respond(user_input, history):
         reason = ""
 
     # 4. 次のターンに向けて履歴に記録する
-    reply = Reply(method_name, reason, fallback, output.response.strip())
+    reply = Reply(method_name, reason, fallback, output.response.strip(), user_prompt, output.model_dump())
     history.add_messages([
         HumanMessage(user_input),
         AIMessage(reply.text, additional_kwargs={"method": reply.method, "reason": reply.reason, "fallback": reply.fallback}),
