@@ -1,4 +1,9 @@
-#streamlitは送信ボタンを押すたびに１行目から実行される
+"""Streamlit のチャット画面。左にチャット、右に振り返りのイラスト（visualizer.py）を出す。
+
+Streamlit は送信ボタンを押すたびに1行目から実行し直すので、会話履歴とイラストは st.session_state に持ち、
+毎回そこから画面を描き直す。
+"""
+
 from concurrent.futures import ThreadPoolExecutor
 
 import streamlit as st
@@ -10,7 +15,7 @@ import visualizer
 
 
 def show_reply(method, reason, text):
-    # ゴールと変更の根拠を小さく表示してから、返事を出す
+    """ゴールと変更の根拠を小さく表示してから、返事を出す"""
     st.caption(f"目指すゴール：{method}" + (f" ／ 変更の根拠：{reason}" if reason else ""))
     st.write(text)
 
@@ -36,16 +41,21 @@ chat_col, illustration_col = st.columns([3, 2])
 # 入力欄は画面の下に固定される
 user_input = st.chat_input("メッセージを入力")
 
-# 送信されたら、返事を待たずにイラストを描き始める（返事づくりと並行して進む）
+# 相談者の発言が ILLUSTRATION_EVERY 回目ごと（3, 6, 9…回目）に、送信された時点で
+# 返事を待たずにイラストを描き始める（返事づくりと並行して進む）
 # respond が履歴を書き換える前に、これまでの履歴＋今回の発言をコピーして渡す
 # スレッドの中では API を呼ぶだけで、st.* や st.session_state には触らない
 image_future = None
-if user_input:
-    image_future = ThreadPoolExecutor(max_workers=1).submit(
+user_turn = sum(msg.type == "human" for msg in st.session_state.history.messages) + 1
+if user_input and user_turn % visualizer.ILLUSTRATION_EVERY == 0:
+    executor = ThreadPoolExecutor(max_workers=1)
+    image_future = executor.submit(
         visualizer.update_illustration,
         [*st.session_state.history.messages, HumanMessage(user_input)],
         st.session_state.illustration,
     )
+    # 描き終わったらスレッドを片付ける（描いている途中の処理は止めない）
+    executor.shutdown(wait=False)
 
 with chat_col:
     # これまでの履歴をすべて描き直す
@@ -75,8 +85,8 @@ with illustration_col, st.container(key="illustration"):
     if image_future:
         # 今回の発言までの対話ログをもとに生成・更新したもの（新しい情報が無ければ前回の画像のまま）
         with st.spinner("イラストを描いています…"):
-            st.session_state.illustration, _ = image_future.result()
+            st.session_state.illustration = image_future.result()
     if st.session_state.illustration:
         st.image(st.session_state.illustration, width="stretch")
     else:
-        st.caption("相談を始めると、ここにイラストが描かれます")
+        st.caption(f"{visualizer.ILLUSTRATION_EVERY}回話すごとに、ここにイラストが描かれます")

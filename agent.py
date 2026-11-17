@@ -54,14 +54,14 @@ def load_prompt(file_name):
     return path.read_text(encoding="utf-8")
 
 
+def litellm_settings():
+    """LiteLLM プロキシの接続先（.env から読む）。ChatOpenAI にも OpenAI クライアントにもそのまま渡せる"""
+    return {"base_url": os.environ["LITELLM_BASE_URL"], "api_key": os.environ["LITELLM_API_KEY"]}
+
+
 def make_llm(model, temperature):
     """LiteLLM プロキシ経由で、OpenAI 互換の API としてモデルを呼び出す（eval/simulator.py でも使う）"""
-    return ChatOpenAI(
-        model=model,
-        temperature=temperature,
-        base_url=os.environ["LITELLM_BASE_URL"],
-        api_key=os.environ["LITELLM_API_KEY"],
-    )
+    return ChatOpenAI(model=model, temperature=temperature, **litellm_settings())
 
 
 def build_system_prompt():
@@ -72,38 +72,32 @@ def build_system_prompt():
     )
 
 
-def create_counseling_agent(llm, system_prompt):
-    """LLM とシステムプロンプトからエージェントを作る"""
-    agent = create_agent(
+def create_structured_agent(llm, system_prompt, output_schema):
+    """LLM とシステムプロンプトから、出力を output_schema の形で返すエージェントを作る（visualizer.py でも使う）"""
+    return create_agent(
         model=llm,
         tools=[],  # ツールは使わないので空のリスト
         system_prompt=system_prompt,
-        response_format=ToolStrategy(CounselingOutput),  # 出力を CounselingOutput で受け取る
+        response_format=ToolStrategy(output_schema),
     )
-    return agent
 
 
 def format_conversation_history(conversations):
     """会話のリストを「0. [user] ...」のような番号付きの文字列にする"""
-    history = ""
-    for idx, conversation in enumerate(conversations):
-        history += f"{idx}. {conversation}\n"
-    return history
+    return "".join(f"{idx}. {conversation}\n" for idx, conversation in enumerate(conversations))
 
 
-def ask_agent(agent, user_prompt):
-    """エージェントにプロンプトを送り、結果を CounselingOutput で受け取る"""
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": user_prompt}]},
-    )
-    # 結果は CounselingOutput のインスタンス（output.response のように取り出せる）
+def ask_agent(agent, content):
+    """エージェントに1つのユーザーメッセージを送り、構造化出力（output_schema のインスタンス）を受け取る。
+    content は文字列か、画像を添付するときは OpenAI 形式のパーツのリスト"""
+    result = agent.invoke({"messages": [{"role": "user", "content": content}]})
     return result["structured_response"]
 
 
 SYSTEM_PROMPT = build_system_prompt()
 USER_PROMPT_TEMPLATE = load_prompt("user.md")
 llm = make_llm(MODEL, TEMPERATURE)
-counseling_agent = create_counseling_agent(llm, SYSTEM_PROMPT)
+counseling_agent = create_structured_agent(llm, SYSTEM_PROMPT, CounselingOutput)
 
 
 # 会話履歴は、呼び出し側（app.py なら st.session_state、eval なら1会話ごと）が

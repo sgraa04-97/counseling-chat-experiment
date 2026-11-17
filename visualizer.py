@@ -8,30 +8,39 @@
 """
 
 import base64
-import os
 
-from dotenv import load_dotenv
-from langchain.agents import create_agent
-from langchain.agents.structured_output import ToolStrategy
 from openai import OpenAI
 from pydantic import BaseModel, Field
 
 import agent
 from agent import load_prompt
 
-load_dotenv()
-
+# 相談者の発言が何回目ごとにイラストを生成・更新するか（3 なら 3, 6, 9…回目の送信時）
+ILLUSTRATION_EVERY = 3
 # 画像を描くモデル
-IMAGE_MODEL = "gemini-3.1-flash-image"
+IMAGE_MODEL = "gpt-image-2.5-flare"
 # 16:9 に一番近い横長のサイズ
 IMAGE_SIZE = "1536x1024"
 # 画質（low / medium / high / auto）
-IMAGE_QUALITY = "medium"
+IMAGE_QUALITY = "auto"
 
 SYSTEM_PROMPT = load_prompt("visualize.md")
 USER_PROMPT_TEMPLATE = load_prompt("visualize_user.md")
 
-client = OpenAI(base_url=os.environ["LITELLM_BASE_URL"], api_key=os.environ["LITELLM_API_KEY"])
+
+def extract_section(markdown, heading):
+    """Markdown から「## heading」の見出しから次の「## 」見出しの手前までを、見出しごと取り出す"""
+    start = markdown.index(f"## {heading}\n")
+    end = markdown.find("\n## ", start + 1)
+    return markdown[start:end if end != -1 else None].strip()
+
+
+# 画像モデルに毎回そのまま付け足す構成の指定（prompt/visualize.md の「## 構成」）。
+# 更新時の指示文は差分しか書かないため、構成が画像モデルに届かず崩れるのを防ぐ
+LAYOUT = extract_section(SYSTEM_PROMPT, "構成")
+
+# 画像モデルは LangChain を通さず、OpenAI クライアントで直接呼ぶ（接続先は返答用の LLM と同じ LiteLLM プロキシ）
+client = OpenAI(**agent.litellm_settings())
 
 
 class IllustrationPlan(BaseModel):
@@ -40,12 +49,7 @@ class IllustrationPlan(BaseModel):
 
 
 # 判断と指示文づくりは、返答用の LLM（agent.MODEL）に任せる
-plan_agent = create_agent(
-    model=agent.llm,
-    tools=[],
-    system_prompt=SYSTEM_PROMPT,
-    response_format=ToolStrategy(IllustrationPlan),
-)
+plan_agent = agent.create_structured_agent(agent.llm, SYSTEM_PROMPT, IllustrationPlan)
 
 
 def format_conversation_log(messages):
@@ -59,16 +63,20 @@ def plan_illustration(messages, previous_image=None):
         conversation_log=format_conversation_log(messages),
         previous_image="前回画像あり：添付した画像が，このチャットで直前に生成した画像です" if previous_image else "前回画像なし",
     )
+    # システムプロンプト（prompt/visualize.md）は毎回同じなので、ターンごとに変わるユーザープロンプトだけ出す
+    print(f"[visualizer] 指示文を作るためのプロンプト:\n{user_text}\n")
     content = [{"type": "text", "text": user_text}]
     if previous_image:
         b64 = base64.b64encode(previous_image).decode()
         content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
-    result = plan_agent.invoke({"messages": [{"role": "user", "content": content}]})
-    return result["structured_response"]
+    return agent.ask_agent(plan_agent, content)
 
 
 def draw(image_prompt, previous_image=None):
-    """指示文で画像モデルを呼び、PNG のバイト列を返す。前回画像があれば、それを下敷きに編集する"""
+    """指示文で画像モデルを呼び、PNG のバイト列を返す。前回画像があれば、それを下敷きに編集する。
+    指示文の後ろには、いつも構成の指定（LAYOUT）を付け足す"""
+    image_prompt = f"{image_prompt}\n\n{LAYOUT}"
+    print(f"[visualizer] 画像モデルに渡すプロンプト（{'前回画像を編集' if previous_image else '新規に生成'}）:\n{image_prompt}\n")
     if previous_image:
         result = client.images.edit(
             model=IMAGE_MODEL, image=("previous.png", previous_image, "image/png"),
@@ -83,10 +91,10 @@ def draw(image_prompt, previous_image=None):
 
 def update_illustration(messages, previous_image=None):
     """会話履歴（messages）から、イラストを生成・更新する。
-    previous_image は前回の画像（PNG のバイト列）。描き直さないときは previous_image をそのまま返す。
-    戻り値は (画像のバイト列か None, 新しく生成したか)"""
+    previous_image は前回の画像（PNG のバイト列）。戻り値は画像のバイト列（まだ描くものが無ければ None）。
+    描き直さないときは previous_image をそのまま返す"""
     plan = plan_illustration(messages, previous_image)
     # 前回画像が無いのに描かないと判断されたときも、まだ描くものが無いとみなしてそのままにする
     if not plan.update or not plan.image_prompt.strip():
-        return previous_image, False
-    return draw(plan.image_prompt, previous_image), True
+        return previous_image
+    return draw(plan.image_prompt, previous_image)
