@@ -37,9 +37,10 @@ def extract_section(markdown, heading):
     return markdown[start:end if end != -1 else None].strip()
 
 
-# 画像モデルに毎回そのまま付け足す構成の指定（prompt/visualize.md の「## 構成」）。
-# 更新時の指示文は差分しか書かないため、構成が画像モデルに届かず崩れるのを防ぐ
-LAYOUT = extract_section(SYSTEM_PROMPT, "構成")
+# 画像モデルに毎回そのまま付け足す画風の指定（prompt/visualize.md の「## 画風」）。
+# 更新時の指示文は差分しか書かないため、画風が画像モデルに届かず崩れるのを防ぐ。
+# 「## 要素の配置」（上段・下段）は付けない。画像モデルが、まだ描かない段の空の枠まで用意してしまうため
+STYLE = extract_section(SYSTEM_PROMPT, "画風")
 
 # 画像モデルは LangChain を通さず、OpenAI クライアントで直接呼ぶ（接続先は返答用の LLM と同じ LiteLLM プロキシ）
 client = OpenAI(**agent.litellm_settings())
@@ -76,7 +77,7 @@ def plan_illustration(messages, previous_image=None):
 
 
 def draw(image_prompt, previous_image=None):
-    """画像モデルに渡す指示文（構成の指定まで付けた全文）で画像モデルを呼び、PNG のバイト列を返す。
+    """画像モデルに渡す指示文（画風の指定まで付けた全文）で画像モデルを呼び、PNG のバイト列を返す。
     前回画像があれば、それを下敷きに編集する"""
     print(f"[visualizer] 画像モデルに渡すプロンプト（{'前回画像を編集' if previous_image else '新規に生成'}）:\n{image_prompt}\n")
     if previous_image:
@@ -96,7 +97,7 @@ class Illustration(NamedTuple):
     image: bytes | None  # 表示する画像（描き直さなかったときは前回の画像、まだ無ければ None）
     redrawn: bool        # 今回、新しく描いた・描き変えたか
     plan_prompt: str     # 指示文を作る LLM に送ったユーザープロンプト
-    image_prompt: str    # 画像モデルに渡した指示文（構成の指定まで付けた全文）。描かなかったときは空文字
+    image_prompt: str    # 画像モデルに渡した指示文（画風の指定まで付けた全文）。描かなかったときは空文字
     edited: bool         # 前回画像を下敷きに編集したか（新規に生成したときは False）
     plan_seconds: float  # 指示文を作る LLM が答えるまでにかかった秒数
     draw_seconds: float  # 画像モデルが描き終わるまでにかかった秒数（描かなかったときは 0）
@@ -111,8 +112,8 @@ def update_illustration(messages, previous_image=None):
     # 前回画像が無いのに描かないと判断されたときも、まだ描くものが無いとみなしてそのままにする
     if not plan.update or not plan.image_prompt.strip():
         return Illustration(previous_image, False, plan_prompt, "", False, plan_seconds, 0.0)
-    # 指示文の後ろには、いつも構成の指定（LAYOUT）を付け足す
-    image_prompt = f"{plan.image_prompt}\n\n{LAYOUT}"
+    # 指示文の後ろには、いつも画風の指定（STYLE）を付け足す
+    image_prompt = f"{plan.image_prompt}\n\n{STYLE}"
     start = time.perf_counter()
     image = draw(image_prompt, previous_image)
     return Illustration(image, True, plan_prompt, image_prompt, previous_image is not None,
