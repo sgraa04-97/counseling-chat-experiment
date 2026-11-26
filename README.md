@@ -35,6 +35,7 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
 | `prompt/user.md` | 毎ターン送るプロンプト（現在のターン・現在のゴール・これまでの会話と、出力の指示） |
 | `prompt/visualize_v2.md` | 振り返りのイラストを描き直すかどうかと、画像の指示文を返答用の LLM に決めてもらうシステムプロンプト |
 | `prompt/visualize_user.md` | イラストの指示文を作る LLM に毎ターン送るプロンプト（対話ログ全体と前回画像の有無） |
+| `prompt/archive/` | 今は使っていない、これまでのプロンプト（`memo*.md`、イラスト用の旧版 `visualize.md`）。コードからは読み込まない |
 | `visualizer.py` | 対話ログから振り返りのイラストを生成・更新する（`update_illustration`）。画像と、そのときのプロンプトを `Illustration` で返す |
 | `app.py` | Streamlit のチャット画面（左にチャット、右に振り返りのイラスト（`visualizer.py`）。`st.session_state` に持つ会話履歴から画面を描き直す）。1ターンごとに `chat_log.py` で記録する |
 | `dev_viewer.py` | 開発者用の閲覧サイト。これまでの対話（`logs/app/`）を、ターンごとに対話・イラスト・プロンプト・かかった時間つきで読み返す。話す機能はない |
