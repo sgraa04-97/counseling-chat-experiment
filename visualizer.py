@@ -2,7 +2,7 @@
 
 2段階で描く。
 1. 返答用の LLM（agent.llm）に、対話ログと前回画像（あれば添付）を渡し、描き直すか（update）と画像の指示文（image_prompt）を返してもらう。
-   システムプロンプトは prompt/visualize.md（そのまま渡す）、毎ターンの対話ログと前回画像の有無は prompt/visualize_user.md に埋める。
+   システムプロンプトは prompt/visualize_v2.md（そのまま渡す）、毎ターンの対話ログと前回画像の有無は prompt/visualize_user.md に埋める。
 2. 描き直すときは、指示文で画像モデル（IMAGE_MODEL）を直接呼ぶ。前回画像があれば、それを下敷きに編集する（images.edit）。
 描き直さないときは、前回画像を維持する。
 """
@@ -26,7 +26,7 @@ IMAGE_SIZE = "1536x1024"
 # 画質（low / medium / high / auto）
 IMAGE_QUALITY = "auto"
 
-SYSTEM_PROMPT = load_prompt("visualize.md")
+SYSTEM_PROMPT = load_prompt("visualize_v2.md")
 USER_PROMPT_TEMPLATE = load_prompt("visualize_user.md")
 
 
@@ -37,7 +37,7 @@ def extract_section(markdown, heading):
     return markdown[start:end if end != -1 else None].strip()
 
 
-# 画像モデルに毎回そのまま付け足す画風の指定（prompt/visualize.md の「## 画風」）。
+# 画像モデルに毎回そのまま付け足す画風の指定（prompt/visualize_v2.md の「## 画風」）。
 # 更新時の指示文は差分しか書かないため、画風が画像モデルに届かず崩れるのを防ぐ。
 # 「## 要素の配置」（上段・下段）は付けない。画像モデルが、まだ描かない段の空の枠まで用意してしまうため
 STYLE = extract_section(SYSTEM_PROMPT, "画風")
@@ -67,7 +67,7 @@ def plan_illustration(messages, previous_image=None):
         conversation_log=format_conversation_log(messages),
         previous_image="前回画像あり：添付した画像が，このチャットで直前に生成した画像です" if previous_image else "前回画像なし",
     )
-    # システムプロンプト（prompt/visualize.md）は毎回同じなので、ターンごとに変わるユーザープロンプトだけ出す
+    # システムプロンプト（prompt/visualize_v2.md）は毎回同じなので、ターンごとに変わるユーザープロンプトだけ出す
     print(f"[visualizer] 指示文を作るためのプロンプト:\n{user_text}\n")
     content = [{"type": "text", "text": user_text}]
     if previous_image:

@@ -42,7 +42,7 @@ def show_config(config):
         f"イラスト：{ill['every']}ターンごと、{ill['image_model']}（{ill['image_size']}、{ill['image_quality']}）"
     )
     show_prompt("応答 LLM のシステムプロンプト（prompt/system.md）", config["system_prompt"])
-    show_prompt("イラストの指示文を作る LLM のシステムプロンプト（prompt/visualize.md）", ill["system_prompt"])
+    show_prompt("イラストの指示文を作る LLM のシステムプロンプト（prompt/visualize_v2.md）", ill["system_prompt"])
 
 
 def show_dialogue(t):

@@ -18,8 +18,8 @@
 
 相談者の発言が3回目ごと（3, 6, 9…回目。`visualizer.py` の `ILLUSTRATION_EVERY`）に、送信した時点で応答を待たずに、応答づくりと並行して、今回の発言までの対話ログ（今回の応答は含まない）から相談者の考え・感情・対人関係・気づき・今後の方向性を、グラフィックファシリテーション風の横長の1枚絵にします（`visualizer.py`）。
 
-- まず返答用の LLM（`agent.py` の `MODEL`）に、描き直すか（`update`）と画像の指示文（`image_prompt`）を決めてもらう（`plan_illustration`）。システムプロンプトは `prompt/visualize.md` をそのまま渡し、対話ログと前回画像の有無は `prompt/visualize_user.md` に埋めて送る。前回画像があれば入力画像として添付する
-- 描き直すときは、指示文で画像モデル（`visualizer.py` の `IMAGE_MODEL`、今は `gpt-image-2.5-flare`、サイズ `1536x1024`）を直接呼ぶ（`draw`）。指示文の後ろには、`prompt/visualize.md` の「## 構成」をいつもそのまま付け足す（更新時の指示文は差分しか書かないため、構成が画像モデルに届かず崩れるのを防ぐ）。前回画像があれば、それを下敷きに編集する（`images.edit`）
+- まず返答用の LLM（`agent.py` の `MODEL`）に、描き直すか（`update`）と画像の指示文（`image_prompt`）を決めてもらう（`plan_illustration`）。システムプロンプトは `prompt/visualize_v2.md` をそのまま渡し、対話ログと前回画像の有無は `prompt/visualize_user.md` に埋めて送る。前回画像があれば入力画像として添付する
+- 描き直すときは、指示文で画像モデル（`visualizer.py` の `IMAGE_MODEL`、今は `gpt-image-2.5-flare`、サイズ `1536x1024`）を直接呼ぶ（`draw`）。指示文の後ろには、`prompt/visualize_v2.md` の「## 画風」をいつもそのまま付け足す（更新時の指示文は差分しか書かないため、画風が画像モデルに届かず崩れるのを防ぐ）。前回画像があれば、それを下敷きに編集する（`images.edit`）
 - 画像モデルは Responses API の `model` には指定できず、Gemini からは OpenAI の画像生成ツールを呼べないため、判断と描画を2回の呼び出しに分けている
 - 描き直さないと判断したときは、前回の画像をそのまま使う
 - 表示中の画像は `st.session_state.illustration` に持つ。描いた画像と、そのときのプロンプト（指示文を作るためのプロンプト・画像モデルに渡したプロンプト）は、チャットの記録（`logs/app/`）に残す。評価（`eval/`）では描かない。描けなかったときは画面にエラーを出し、前回の画像のままにする。チャット画面の右側に出る。イラストの列は画面に固定され、チャットをスクロールしても見えたままになる
@@ -33,7 +33,7 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
 | `agent.py` | モデルの設定、4つのゴールの focus 文（到達状態の説明）、出力の形（`CounselingOutput`）、ゴールの判断・応答生成の処理（`respond`）。LiteLLM の接続先（`litellm_settings`）、LLM の作成（`make_llm`）、構造化出力で返すエージェントの作成と呼び出し（`create_structured_agent` / `ask_agent`）は `visualizer.py` や `eval/simulator.py` でも使う。直接実行するとターミナルで会話できる |
 | `prompt/system.md` | システムプロンプト（基本方針・ゴール一覧・ナラティブセラピー・応答の生成方法・制約条件）。ゴール一覧の `{goal_names}` `{goal_list}` は `agent.py` の `methods` から埋める |
 | `prompt/user.md` | 毎ターン送るプロンプト（現在のターン・現在のゴール・これまでの会話と、出力の指示） |
-| `prompt/visualize.md` | 振り返りのイラストを描き直すかどうかと、画像の指示文を返答用の LLM に決めてもらうシステムプロンプト |
+| `prompt/visualize_v2.md` | 振り返りのイラストを描き直すかどうかと、画像の指示文を返答用の LLM に決めてもらうシステムプロンプト |
 | `prompt/visualize_user.md` | イラストの指示文を作る LLM に毎ターン送るプロンプト（対話ログ全体と前回画像の有無） |
 | `visualizer.py` | 対話ログから振り返りのイラストを生成・更新する（`update_illustration`）。画像と、そのときのプロンプトを `Illustration` で返す |
 | `app.py` | Streamlit のチャット画面（左にチャット、右に振り返りのイラスト（`visualizer.py`）。`st.session_state` に持つ会話履歴から画面を描き直す）。1ターンごとに `chat_log.py` で記録する |
