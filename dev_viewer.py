@@ -42,7 +42,7 @@ def show_config(config):
         f"イラスト：{ill['every']}ターンごと、{ill['image_model']}（{ill['image_size']}、{ill['image_quality']}）"
     )
     show_prompt("応答 LLM のシステムプロンプト（prompt/system.md）", config["system_prompt"])
-    show_prompt("イラストの指示文を作る LLM のシステムプロンプト（prompt/visualize.md）", ill["system_prompt"])
+    show_prompt("イラストの指示文を作る LLM のシステムプロンプト（prompt/visualize_v2.md）", ill["system_prompt"])
 
 
 def show_dialogue(t):
@@ -74,7 +74,7 @@ def show_illustration(session_dir, ill):
         st.caption(f"描き直さないと判断した（前回の絵のまま） ／ 判断 {ill['plan_seconds']}秒")
     show_prompt("指示文を作るためのプロンプト（prompt/visualize_user.md）", ill["plan_prompt"])
     if ill["image_prompt"]:
-        show_prompt("画像モデルに渡したプロンプト（指示文＋構成）", ill["image_prompt"])
+        show_prompt("画像モデルに渡したプロンプト（指示文＋画風）", ill["image_prompt"])
 
 
 sessions = chat_log.list_sessions()
