@@ -19,6 +19,11 @@ create table if not exists chat_turns (
 alter table chat_sessions enable row level security;
 alter table chat_turns    enable row level security;
 
+-- 新しいプロジェクトでは、SQL で作ったテーブルに API の権限が自動では付かないので、
+-- secret キーが使う service_role にだけ、アプリが使う読み取りと追加を許す
+grant select, insert on public.chat_sessions to service_role;
+grant select, insert on public.chat_turns    to service_role;
+
 -- イラストを置く非公開バケット（<セッション ID>/turnNN.png）
 insert into storage.buckets (id, name, public)
 values ('chat-images', 'chat-images', false)
