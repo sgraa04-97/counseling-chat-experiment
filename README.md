@@ -6,6 +6,7 @@
 - [使い方](#使い方)
 - [仕組み](#仕組み)
 - [ファイル構成](#ファイル構成)
+- [Streamlit Community Cloud にデプロイする](#streamlit-community-cloud-にデプロイする)
 - [プロンプト変更の効果を記録・比較する](#プロンプト変更の効果を記録比較する)
 - [ブランチとコミットのルール](#ブランチとコミットのルール)
 
@@ -41,10 +42,10 @@ LITELLM_API_KEY=<API キー>
 
 ### 対話の記録
 
-最初の発言を送った時点で、対話を記録するフォルダを作り、ターンが終わるたびに追記します（`chat_log.py`）。途中でブラウザを閉じても、そこまでは残ります。ページを開いただけで話さなかったときは記録しません。
+最初の発言を送った時点で対話の記録を作り、ターンが終わるたびに追記します（`chat_log.py`）。保存先は、ローカルでは下の `logs/app/`、環境変数 `SUPABASE_URL` があるとき（Cloud）は Supabase です（[デプロイ](#streamlit-community-cloud-にデプロイする)）。途中でブラウザを閉じても、そこまでは残ります。ページを開いただけで話さなかったときは記録しません。
 
 ```
-logs/app/<開始日時>_<コミット>[-dirty]/
+logs/app/<開始日時>_<コミット>[-dirty]_<ランダム6文字>/
   config.json        … 対話を始めたときの構成（git 情報、モデル、プロンプト全文、イラストの設定）
   turns.jsonl        … 1行 = 1ターン（下の表）
   images/turnNN.png  … そのターンで新しく描いた・描き変えたイラスト
@@ -135,9 +136,9 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
 | `agent.py` | モデルの設定、4つのゴールの focus 文（到達状態の説明）、出力の形（`CounselingOutput`）、ゴールの判断・応答生成の処理（`respond`）。LiteLLM の接続先（`litellm_settings`）、LLM の作成（`make_llm`）、構造化出力で返すエージェントの作成と呼び出し（`create_structured_agent` / `ask_agent`）は `visualizer.py` や `eval/simulator.py` でも使う。直接実行するとターミナルで会話できる |
 | `visualizer.py` | 対話ログから振り返りのイラストを生成・更新する（`update_illustration`）。画像と、そのときのプロンプトを `Illustration` で返す |
 | `app.py` | Streamlit のチャット画面。`st.session_state` に持つ会話履歴から画面を描き直し、1ターンごとに `chat_log.py` で記録する |
-| `chat_log.py` | チャット画面での対話を `logs/app/` に記録し、読み返すための読み込みもする |
+| `chat_log.py` | チャット画面での対話を記録し、読み返すための読み込みもする。保存先はローカルのファイル（`logs/app/`）か Supabase |
 | `dev_viewer.py` | 開発者用の閲覧サイト |
-| `ui.py` | チャット画面と閲覧サイトで使う表示部品（ゴールの表示、イラストの列の固定） |
+| `ui.py` | チャット画面と閲覧サイトで使う表示部品（ゴールの表示、イラストの列の固定、合言葉の入口） |
 
 **プロンプト**
 
@@ -166,7 +167,61 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
 |---|---|
 | `logs/` | 評価の実行ごとの記録（`run.py` が作る） |
 | `logs/app/` | チャット画面での対話の記録（`chat_log.py` が作る）。git 管理外 |
+| `supabase/schema.sql` | Cloud で記録に使う Supabase のテーブルとバケットを作る SQL |
 | `メモ.md` | 対話設計の勉強会メモ |
+
+## Streamlit Community Cloud にデプロイする
+
+同じリポジトリの `main` から、チャット画面と閲覧サイトを別々のアプリとしてデプロイします。Cloud ではファイルに書いた記録が再起動で消え、2つのアプリは互いのファイルを読めないため、記録は Supabase に置きます。
+
+| | チャット画面 | 閲覧サイト |
+|---|---|---|
+| Main file path | `app.py` | `dev_viewer.py` |
+| 公開範囲 | 公開（URL を知っていれば開ける） | 非公開（研究室メンバーをメールで招待） |
+| 入口 | 合言葉（`APP_PASSWORD`） | 合言葉（`VIEWER_PASSWORD`） |
+
+### 1. Supabase を用意する
+
+1. プロジェクトを東京リージョン（Northeast Asia (Tokyo)）に作る
+2. SQL Editor で [`supabase/schema.sql`](supabase/schema.sql) を実行する（テーブル `chat_sessions` / `chat_turns` と、非公開バケット `chat-images` ができる）
+3. Project Settings → API Keys の「Publishable and secret API keys」タブで secret キー（`sb_secret_…`）を作ってコピーし、Project URL（`https://xxxx.supabase.co`）も控える
+
+テーブルは RLS を有効にしてポリシーを作っていないので、publishable キー（旧 `anon` キー）では読めません。secret キー（`sb_secret_…`）はすべてのデータを読み書きできるので、アプリの Secrets 以外には置かないでください。
+
+### 2. アプリを作る
+
+[share.streamlit.io](https://share.streamlit.io) で「Create app」から、このリポジトリ・`main`・Main file path を指定します。Advanced settings で Python 3.12 を選び、Secrets に次を書きます（最上位のキーは環境変数として渡され、`.env` と同じように読まれます）。
+
+チャット画面：
+
+```toml
+LITELLM_BASE_URL = "<プロキシの URL>"
+LITELLM_API_KEY = "<API キー>"
+SUPABASE_URL = "<Project URL>"
+SUPABASE_SECRET_KEY = "<secret キー（sb_secret_…）>"
+APP_PASSWORD = "<参加者に伝える合言葉>"
+```
+
+閲覧サイト（LLM のキーは渡さない）：
+
+```toml
+SUPABASE_URL = "<Project URL>"
+SUPABASE_SECRET_KEY = "<secret キー（sb_secret_…）>"
+VIEWER_PASSWORD = "<研究室内の合言葉>"
+```
+
+リポジトリが private なので、アプリは非公開で作られます。チャット画面だけ、Settings → Sharing で公開に切り替えます。閲覧サイトは Sharing で研究室メンバーのメールアドレスを招待します。
+
+### ローカルで Supabase に書いて試す
+
+`.env` に `SUPABASE_URL` と `SUPABASE_SECRET_KEY` を足すと、ローカルでも Supabase に記録し、閲覧サイトも Supabase から読みます。消すと `logs/app/` に戻ります。合言葉（`APP_PASSWORD` / `VIEWER_PASSWORD`）も、書いたときだけ入口に出ます。
+
+### 注意
+
+- `main` に push すると、両方のアプリが自動で更新されます。実験中は `main` へのマージに気をつけてください
+- 合言葉が漏れると、誰でも LLM・画像生成の料金を使えます。漏れたら Secrets で変えてください（アプリは自動で再起動します）
+- 中高生の相談の中身を外部サービス（Streamlit・Supabase・LLM の提供元）に送ります。研究倫理審査や同意の取り方は、研究室で確認してください
+- しばらく使われないアプリはスリープし、次に開いた人は起動を少し待ちます
 
 ## プロンプト変更の効果を記録・比較する
 
