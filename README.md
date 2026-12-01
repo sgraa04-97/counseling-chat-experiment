@@ -184,9 +184,9 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
 
 1. プロジェクトを東京リージョン（Northeast Asia (Tokyo)）に作る
 2. SQL Editor で [`supabase/schema.sql`](supabase/schema.sql) を実行する（テーブル `chat_sessions` / `chat_turns` と、非公開バケット `chat-images` ができる）
-3. Project Settings → API から、Project URL と `service_role` キーを控える
+3. Project Settings → API Keys の「Publishable and secret API keys」タブで secret キー（`sb_secret_…`）を作ってコピーし、Project URL（`https://xxxx.supabase.co`）も控える
 
-テーブルは RLS を有効にしてポリシーを作っていないので、`anon` キーでは読めません。`service_role` キーはすべてのデータを読み書きできるので、アプリの Secrets 以外には置かないでください。
+テーブルは RLS を有効にしてポリシーを作っていないので、publishable キー（旧 `anon` キー）では読めません。secret キー（`sb_secret_…`）はすべてのデータを読み書きできるので、アプリの Secrets 以外には置かないでください。
 
 ### 2. アプリを作る
 
@@ -198,7 +198,7 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
 LITELLM_BASE_URL = "<プロキシの URL>"
 LITELLM_API_KEY = "<API キー>"
 SUPABASE_URL = "<Project URL>"
-SUPABASE_SERVICE_KEY = "<service_role キー>"
+SUPABASE_SECRET_KEY = "<secret キー（sb_secret_…）>"
 APP_PASSWORD = "<参加者に伝える合言葉>"
 ```
 
@@ -206,7 +206,7 @@ APP_PASSWORD = "<参加者に伝える合言葉>"
 
 ```toml
 SUPABASE_URL = "<Project URL>"
-SUPABASE_SERVICE_KEY = "<service_role キー>"
+SUPABASE_SECRET_KEY = "<secret キー（sb_secret_…）>"
 VIEWER_PASSWORD = "<研究室内の合言葉>"
 ```
 
@@ -214,7 +214,7 @@ VIEWER_PASSWORD = "<研究室内の合言葉>"
 
 ### ローカルで Supabase に書いて試す
 
-`.env` に `SUPABASE_URL` と `SUPABASE_SERVICE_KEY` を足すと、ローカルでも Supabase に記録し、閲覧サイトも Supabase から読みます。消すと `logs/app/` に戻ります。合言葉（`APP_PASSWORD` / `VIEWER_PASSWORD`）も、書いたときだけ入口に出ます。
+`.env` に `SUPABASE_URL` と `SUPABASE_SECRET_KEY` を足すと、ローカルでも Supabase に記録し、閲覧サイトも Supabase から読みます。消すと `logs/app/` に戻ります。合言葉（`APP_PASSWORD` / `VIEWER_PASSWORD`）も、書いたときだけ入口に出ます。
 
 ### 注意
 

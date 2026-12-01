@@ -16,7 +16,7 @@ ID は「<開始日時>_<コミット>[-dirty]_<ランダム6文字>」（同時
     storage chat-images/<セッション ID>/turnNN.png
 
 相談の中身が入るので、logs/app/ は .gitignore に入れ、GitHub には上げない。
-Supabase のテーブルは RLS を有効にしてポリシーを作らず、service_role キー（SUPABASE_SERVICE_KEY）でだけ読み書きする。
+Supabase のテーブルは RLS を有効にしてポリシーを作らず、secret キー（SUPABASE_SECRET_KEY）でだけ読み書きする。
 """
 
 import json
@@ -173,7 +173,7 @@ def store():
     global _store
     if _store is None:
         url = os.environ.get("SUPABASE_URL")
-        _store = SupabaseStore(url, os.environ["SUPABASE_SERVICE_KEY"]) if url else FileStore()
+        _store = SupabaseStore(url, os.environ["SUPABASE_SECRET_KEY"]) if url else FileStore()
     return _store
 
 

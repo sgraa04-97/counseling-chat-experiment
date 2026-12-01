@@ -15,7 +15,7 @@ create table if not exists chat_turns (
 );
 
 -- 相談の中身が入るので、RLS を有効にしてポリシーは作らない。
--- anon キーでは読み書きできず、service_role キー（アプリの Secrets にだけ置く）でだけ扱える
+-- publishable キー（旧 anon キー）では読み書きできず、secret キー（アプリの Secrets にだけ置く）でだけ扱える
 alter table chat_sessions enable row level security;
 alter table chat_turns    enable row level security;
 
