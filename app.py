@@ -2,7 +2,7 @@
 
 Streamlit は送信ボタンを押すたびに1行目から実行し直すので、会話履歴とイラストは st.session_state に持ち、
 毎回そこから画面を描き直す。
-対話は1ターンごとに logs/app/ に記録し（chat_log.py）、開発者用の閲覧サイト（dev_viewer.py）で読み返せる。
+対話は1ターンごとに chat_log.py で記録し（ローカルでは logs/app/、Cloud では Supabase）、開発者用の閲覧サイト（dev_viewer.py）で読み返せる。
 """
 
 import time
@@ -15,9 +15,11 @@ from langchain_core.messages import HumanMessage
 import agent
 import chat_log
 import visualizer
-from ui import pin_illustration_column, show_reply
+from ui import pin_illustration_column, require_password, show_reply
 
 st.set_page_config(page_title="カウンセリングチャット", layout="wide")
+# 公開アプリなので、合言葉（Secrets の APP_PASSWORD）を知っている人だけが使えるようにする
+require_password("APP_PASSWORD")
 pin_illustration_column()
 st.title("カウンセリングチャット")
 
@@ -27,9 +29,9 @@ if "history" not in st.session_state:
 # 振り返りのイラスト（PNG のバイト列）。まだ無ければ None
 if "illustration" not in st.session_state:
     st.session_state.illustration = None
-# この対話を記録するフォルダ。最初の発言を送ったときに作る（開いただけの画面は記録しない）
-if "log_dir" not in st.session_state:
-    st.session_state.log_dir = None
+# この対話の記録のセッション ID。最初の発言を送ったときに作る（開いただけの画面は記録しない）
+if "log_id" not in st.session_state:
+    st.session_state.log_id = None
 
 chat_col, illustration_col = st.columns([3, 2])
 
@@ -37,8 +39,8 @@ chat_col, illustration_col = st.columns([3, 2])
 # 送信したら、返事とイラストがそろって記録を書き終える（このスクリプトの実行が終わる）まで入力できなくする。
 # 途中で次の発言を送ると Streamlit が実行をやり直し、描いていたイラストとこのターンの記録が失われるため
 user_input = st.chat_input("メッセージを入力", submit_mode="disable")
-if user_input and st.session_state.log_dir is None:
-    st.session_state.log_dir = chat_log.start_session()
+if user_input and st.session_state.log_id is None:
+    st.session_state.log_id = chat_log.start_session()
 
 # 相談者の発言が ILLUSTRATION_EVERY 回目ごと（3, 6, 9…回目）に、送信された時点で
 # 返事を待たずにイラストを描き始める（返事づくりと並行して進む）
@@ -109,5 +111,5 @@ with illustration_col, st.container(key="illustration"):
 
 # 返事とイラストがそろってから、このターンを記録する
 if user_input:
-    chat_log.append_turn(st.session_state.log_dir, user_turn, user_input, reply, reply_seconds,
+    chat_log.append_turn(st.session_state.log_id, user_turn, user_input, reply, reply_seconds,
                          illustration, illustration_error)

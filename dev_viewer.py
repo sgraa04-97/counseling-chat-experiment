@@ -1,4 +1,4 @@
-"""開発者用の閲覧サイト。チャット画面（app.py）で記録した対話（logs/app/）を読み返す。話す機能はない。
+"""開発者用の閲覧サイト。チャット画面（app.py）で記録した対話（ローカルでは logs/app/、Cloud では Supabase）を読み返す。話す機能はない。
 
 起動：uv run streamlit run dev_viewer.py --server.port 8502
 （チャット画面は 8501 番。両方を同時に開ける）
@@ -7,22 +7,21 @@
 """
 
 import json
-from datetime import datetime
 
 import streamlit as st
 
 import chat_log
-from ui import show_reply
+from ui import require_password, show_reply
 
 st.set_page_config(page_title="対話の記録（開発者用）", layout="wide")
+# 相談の中身が見えるので、合言葉（Secrets の VIEWER_PASSWORD）を知っている人だけが見られるようにする
+require_password("VIEWER_PASSWORD")
 
 
-def session_label(session_dir):
-    """サイドバーに出す名前（例：11/17 14:02（9ターン））"""
-    started = datetime.strptime(session_dir.name[:15], "%Y%m%d-%H%M%S")
-    with open(session_dir / "turns.jsonl") as f:
-        n_turns = sum(1 for line in f if line.strip())
-    return f"{started:%m/%d %H:%M}（{n_turns}ターン）"
+def session_label(session):
+    """サイドバーに出す名前（例：11/17 14:02（9ターン））。session は (セッション ID, ターン数)"""
+    session_id, n_turns = session
+    return f"{chat_log.session_started(session_id):%m/%d %H:%M}（{n_turns}ターン）"
 
 
 def show_prompt(label, text):
@@ -59,13 +58,13 @@ def show_dialogue(t):
         st.code(json.dumps(t["reply_output"], ensure_ascii=False, indent=2), language="json", wrap_lines=True)
 
 
-def show_illustration(session_dir, ill):
+def show_illustration(session_id, ill):
     """右側：そのターンで取りかかったイラストの結果と、プロンプト・かかった時間"""
     if "error" in ill:
         st.error(f"イラストを描けませんでした：{ill['error']}")
         return
     if ill["redrawn"]:
-        st.image(str(session_dir / ill["image_file"]), width="stretch")
+        st.image(chat_log.load_image(session_id, ill["image_file"]), width="stretch")
         st.caption(
             f"{'前回の絵を描き変えた' if ill['edited'] else '新しく描いた'} ／ "
             f"判断 {ill['plan_seconds']}秒 ＋ 描画 {ill['draw_seconds']}秒"
@@ -85,11 +84,12 @@ with st.sidebar:
     if not sessions:
         st.info("まだ記録された対話がありません。チャット画面（app.py）で話すと、ここに残ります。")
         st.stop()
-    session_dir = st.radio("新しい順", sessions, format_func=session_label)
+    session = st.radio("新しい順", sessions, format_func=session_label)
 
-config, turns = chat_log.load_session(session_dir)
-st.title(session_label(session_dir))
-st.caption(f"記録：logs/app/{session_dir.name}")
+session_id = session[0]
+config, turns = chat_log.load_session(session_id)
+st.title(session_label(session))
+st.caption(f"記録：{session_id}")
 show_config(config)
 
 for t in turns:
@@ -101,4 +101,4 @@ for t in turns:
         show_dialogue(t)
     with illustration_col:
         if "illustration" in t:
-            show_illustration(session_dir, t["illustration"])
+            show_illustration(session_id, t["illustration"])
