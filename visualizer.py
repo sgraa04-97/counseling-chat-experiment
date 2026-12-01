@@ -67,8 +67,6 @@ def plan_illustration(messages, previous_image=None):
         conversation_log=format_conversation_log(messages),
         previous_image="前回画像あり：添付した画像が，このチャットで直前に生成した画像です" if previous_image else "前回画像なし",
     )
-    # システムプロンプト（prompt/visualize_v2.md）は毎回同じなので、ターンごとに変わるユーザープロンプトだけ出す
-    print(f"[visualizer] 指示文を作るためのプロンプト:\n{user_text}\n")
     content = [{"type": "text", "text": user_text}]
     if previous_image:
         b64 = base64.b64encode(previous_image).decode()
@@ -79,7 +77,6 @@ def plan_illustration(messages, previous_image=None):
 def draw(image_prompt, previous_image=None):
     """画像モデルに渡す指示文（画風の指定まで付けた全文）で画像モデルを呼び、PNG のバイト列を返す。
     前回画像があれば、それを下敷きに編集する"""
-    print(f"[visualizer] 画像モデルに渡すプロンプト（{'前回画像を編集' if previous_image else '新規に生成'}）:\n{image_prompt}\n")
     if previous_image:
         result = client.images.edit(
             model=IMAGE_MODEL, image=("previous.png", previous_image, "image/png"),
