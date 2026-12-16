@@ -1,7 +1,8 @@
-"""チャット画面（app.py）と開発者用の閲覧サイト（dev_viewer.py）で使う表示部品"""
+"""実験のアプリ（app.py）と開発者用の閲覧サイト（dev_viewer.py）で使う表示部品"""
 
 import hmac
 import os
+from pathlib import Path
 
 import streamlit as st
 
@@ -23,10 +24,20 @@ def require_password(env_name):
     st.stop()
 
 
-def show_reply(method, reason, text):
-    """ゴールと変更の根拠を小さく表示してから、返事を出す"""
-    st.caption(f"目指すゴール：{method}" + (f" ／ 変更の根拠：{reason}" if reason else ""))
-    st.write(text)
+TEXTS_DIR = Path(__file__).parent / "texts"
+
+
+def load_text(file_name, **values):
+    """texts/ にある画面の文章（Markdown）を読み、{名前} を values で埋める"""
+    text = (TEXTS_DIR / file_name).read_text(encoding="utf-8")
+    return text.format(**values) if values else text
+
+
+def show_support_contacts():
+    """相談窓口の案内。研究者から参加者に連絡できないため、どの画面でも、どの群でも同じものを一番下に出す"""
+    st.divider()
+    with st.container(border=True):
+        st.markdown(load_text("support.md"))
 
 
 def pin_illustration_column():

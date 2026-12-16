@@ -1,3 +1,11 @@
+"""チャットボットの応答を作る。
+
+- respond_baseline … 群1（ベースライン）。prompt/baseline.md と会話履歴をそのまま送る
+- respond          … 群2・群3（ナラティブセラピー型）。1回の呼び出しで、目指すゴールの判断と応答の生成を行う
+LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼ぶ（visualizer.py もここの接続先と LLM を使う）。
+直接実行すると、ターミナルで respond と会話できる（記録はしない）。
+"""
+
 import os
 from pathlib import Path
 from typing import NamedTuple
@@ -6,7 +14,7 @@ from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain.agents.structured_output import ToolStrategy
 from langchain_core.chat_history import InMemoryChatMessageHistory
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
@@ -15,7 +23,7 @@ load_dotenv()
 # このファイルがあるフォルダ（プロンプトファイルを探すときの基準にする）
 BASE_DIR = Path(__file__).parent
 
-# 条件を比べやすくするため temperature は固定する（0 でも出力が毎回同じになるとは限らない）
+# 参加者ごとの応答のばらつきを抑えるため temperature は固定する（0 でも出力が毎回同じになるとは限らない）
 MODEL = "gemini-3.8-flash"
 TEMPERATURE = 0
 
@@ -62,7 +70,7 @@ def litellm_settings():
 
 
 def make_llm(model, temperature):
-    """LiteLLM プロキシ経由で、OpenAI 互換の API としてモデルを呼び出す（eval/simulator.py でも使う）"""
+    """LiteLLM プロキシ経由で、OpenAI 互換の API としてモデルを呼び出す"""
     return ChatOpenAI(model=model, temperature=temperature, **litellm_settings())
 
 
@@ -102,7 +110,7 @@ llm = make_llm(MODEL, TEMPERATURE)
 counseling_agent = create_structured_agent(llm, SYSTEM_PROMPT, CounselingOutput)
 
 
-# 会話履歴は、呼び出し側（app.py なら st.session_state、eval なら1会話ごと）が
+# 会話履歴は、呼び出し側（app.py なら st.session_state）が
 # LangChain の InMemoryChatMessageHistory として持ち、respond に渡す。
 # 相談者の発言（HumanMessage）と応答（AIMessage）が交互に並び、応答の additional_kwargs に
 # そのターンの目指すゴール（method）・変更の根拠（reason）・既定値に倒れたか（fallback）を残す
@@ -128,7 +136,8 @@ def respond(user_input, history):
     method_name = output.next_goal.strip(" 　「」『』*")
     fallback = method_name not in methods
     if fallback:
-        print(f"[respond] ゴール名として読めなかったので{current or '外在化'}にします: {output.next_goal!r}")
+        # LLM の出力は相談内容を含みうるので、サーバのログには出さない（記録の fallback と reply_output に残る）
+        print(f"[respond] ゴール名として読めなかったので{current or '外在化'}にします")
         method_name = current or "外在化"
 
     # ゴールを変えなかったときは根拠を持たない
@@ -141,6 +150,30 @@ def respond(user_input, history):
     history.add_messages([
         HumanMessage(user_input),
         AIMessage(reply.text, additional_kwargs={"method": reply.method, "reason": reply.reason, "fallback": reply.fallback}),
+    ])
+    return reply
+
+
+# 実験のベースライン（群1）のシステムプロンプト。空にすると、システムプロンプトを付けずに呼ぶ
+BASELINE_SYSTEM_PROMPT = load_prompt("baseline.md").strip()
+
+
+def respond_baseline(user_input, history):
+    """ベースライン（群1）：ゴールの判断はせず、システムプロンプト（prompt/baseline.md）と会話履歴を
+    そのままチャットメッセージとして LLM に送る。返り値は respond と同じ Reply（method と reason は空）"""
+    messages = [SystemMessage(BASELINE_SYSTEM_PROMPT)] if BASELINE_SYSTEM_PROMPT else []
+    # additional_kwargs（ゴールなど）は API に送らないよう、本文だけのメッセージに作り直す
+    messages += [HumanMessage(m.content) if m.type == "human" else AIMessage(m.content) for m in history.messages]
+    messages.append(HumanMessage(user_input))
+
+    result = llm.invoke(messages)
+    # 記録用に、送ったメッセージを「[system] …」「[user] …」の形で1つの文字列にする
+    prompt = "\n\n".join(f"[{'user' if m.type == 'human' else 'assistant' if m.type == 'ai' else 'system'}] {m.content}"
+                         for m in messages)
+    reply = Reply("", "", False, result.text.strip(), prompt, {"content": result.content})
+    history.add_messages([
+        HumanMessage(user_input),
+        AIMessage(reply.text, additional_kwargs={"method": "", "reason": "", "fallback": False}),
     ])
     return reply
 

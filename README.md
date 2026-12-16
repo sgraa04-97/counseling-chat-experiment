@@ -1,13 +1,22 @@
-# ナラティブセラピー型 悩み相談チャットボット
+# 悩み相談チャットボットのユーザ実験アプリ
 
-中学生・高校生の悩み相談に応じる対話型チャットボットです。ナラティブセラピーの考え方を基本理念とし、自分の意見や解決策は語らず、「受容の1文 + 問い」で相談者自身の語りを引き出します。対話は15ターンを目安に終え、カウンセリングの入り口として扱います。
+ナラティブセラピーの考え方に基づく悩み相談チャットボットを、参加者に使ってもらうためのアプリです。3つの群を1つのアプリで切り替え、説明と同意・事前アンケート・チャット・事後アンケートまでを通して行います。参加者の個人情報とチャット履歴は、システムの中で一度も結び付かない形で保存します（連結不可能匿名化）。
+
+| 群 | 応答 | 振り返りのイラスト |
+|---|---|---|
+| 1 | ベースライン（`prompt/baseline.md` と会話履歴をそのまま送る） | なし |
+| 2 | ナラティブセラピー型（ゴールを判断しながら「受容の1文 + 問い」で語りを引き出す） | なし |
+| 3 | ナラティブセラピー型 | あり |
 
 - [セットアップ](#セットアップ)
 - [使い方](#使い方)
-- [仕組み](#仕組み)
+- [実験の流れ](#実験の流れ)
+- [記録](#記録)
+- [個人情報を残さないための処理](#個人情報を残さないための処理)
+- [応答とイラストの仕組み](#応答とイラストの仕組み)
 - [ファイル構成](#ファイル構成)
+- [Supabase を用意する](#supabase-を用意する)
 - [Streamlit Community Cloud にデプロイする](#streamlit-community-cloud-にデプロイする)
-- [プロンプト変更の効果を記録・比較する](#プロンプト変更の効果を記録比較する)
 - [ブランチとコミットのルール](#ブランチとコミットのルール)
 
 ## セットアップ
@@ -18,57 +27,102 @@ Python 3.12 以上と [uv](https://docs.astral.sh/uv/) を使います。
 uv sync
 ```
 
-`.env` に LiteLLM の接続先を書きます（このファイルは git 管理外です）。
+`.env` に接続先と実験の設定を書きます（このファイルは git 管理外です）。
 
 ```
 LITELLM_BASE_URL=<プロキシの URL>
 LITELLM_API_KEY=<API キー>
+SUPABASE_URL=https://<プロジェクト ID>.supabase.co
+SUPABASE_SECRET_KEY=<secret キー（sb_secret_…）>
+COMPLETION_CODE=<全員共通の完了コード>
+CONFIRMATION_FORM_URL=<参加確認フォームの URL>
 ```
+
+`SUPABASE_URL` は、ダッシュボードのページの URL（`https://supabase.com/dashboard/project/…`）ではなく、API の URL（`https://<プロジェクト ID>.supabase.co`）です。`SUPABASE_URL` を書かないと、記録はローカルの `logs/app/` に保存されます。
 
 ## 使い方
 
 | やりたいこと | コマンド |
 |---|---|
-| チャット画面を開く（8501 番） | `uv run streamlit run app.py` |
-| ターミナルで会話する | `uv run python agent.py` |
-| 記録した対話を読み返す（8502 番） | `uv run streamlit run dev_viewer.py --server.port 8502` |
-| 評価ケースを流す | `uv run python eval/run.py --label "<変えたこと>"`（[詳しく](#プロンプト変更の効果を記録比較する)） |
-
-### チャット画面
-
-左にチャット、右に[振り返りのイラスト](#振り返りのイラスト)が出ます。イラストの列は画面に固定され、チャットをスクロールしても見えたままです。返答の上には、そのターンの目指すゴールと、変更したときはその根拠が表示されます。
-
-会話履歴はブラウザのセッションごとにメモリ上（`InMemoryChatMessageHistory`）にあり、ページを再読み込みすると新しい対話になります。
-
-### 対話の記録
-
-最初の発言を送った時点で対話の記録を作り、ターンが終わるたびに追記します（`chat_log.py`）。保存先は、ローカルでは下の `logs/app/`、環境変数 `SUPABASE_URL` があるとき（Cloud）は Supabase です（[デプロイ](#streamlit-community-cloud-にデプロイする)）。途中でブラウザを閉じても、そこまでは残ります。ページを開いただけで話さなかったときは記録しません。
-
-```
-logs/app/<開始日時>_<コミット>[-dirty]_<ランダム6文字>/
-  config.json        … 対話を始めたときの構成（git 情報、モデル、プロンプト全文、イラストの設定）
-  turns.jsonl        … 1行 = 1ターン（下の表）
-  images/turnNN.png  … そのターンで新しく描いた・描き変えたイラスト
-```
-
-| `turns.jsonl` の中身 | |
-|---|---|
-| 毎ターン | 相談者の発言、応答、ゴール、変更の根拠、既定値に倒れたか、時刻、応答 LLM に送ったプロンプトと出力（補正する前）、応答にかかった秒数 |
-| イラストに取りかかったターン | 描き直したか、指示文を作るためのプロンプト、画像モデルに渡したプロンプト、画像ファイル名、判断と描画それぞれにかかった秒数、描けなかったときはそのエラー |
-
-> [!IMPORTANT]
-> `logs/app/` には相談の中身が入るので、`.gitignore` に入れて GitHub には上げません。
+| 実験のアプリを開く（8501 番） | `uv run streamlit run app.py` |
+| 特定の群で試す | `ASSIGN_CONDITIONS=3 uv run streamlit run app.py` |
+| 記録を読み返す（8502 番） | `uv run streamlit run dev_viewer.py --server.port 8502` |
+| ターミナルで群2・群3の応答と会話する（記録しない） | `uv run python agent.py` |
 
 ### 開発者用の閲覧サイト
 
-記録した対話は、チャット画面とは別のサイト（`dev_viewer.py`）で読み返します。相談者が使うチャット画面には出さず、話す機能もありません。チャット画面と同時に開けます。
+記録は、実験のアプリとは別のサイト（`dev_viewer.py`）で読み返します。相談の中身が見えるので、実験期間中はインターネットに公開せず、研究者の PC 上でだけ動かします。環境変数 `VIEWER_PASSWORD` を書くと、合言葉の入口が出ます。
 
-サイドバーで対話を選ぶと（新しい順。「一覧を更新」で読み直す）、その対話を始めたときの構成（ブランチ、コミット、モデル、システムプロンプト）と、ターンごとに次の内容が出ます。
+- サイドバーの上：群ごと・段階ごとの参加者の人数（`done` が最後まで終えた人）。途中でやめた人の偏りを見て、追加募集を決めるのに使う
+- 対話を選ぶと（新しい日付順。「一覧を更新」で読み直す）：その対話を始めたときの構成（群、コミット、モデル、システムプロンプト）、参加者のアンケートの回答と各段階の秒数、ターンごとに次の内容
+  - 左：相談者の発言と応答、目指すゴールと変更の根拠（参加者には見せていない）、応答にかかった秒数、応答 LLM に送ったプロンプトと出力
+  - 右：そのターンでイラストに取りかかったときは、描いた絵（または「描き直さないと判断した」「描けなかった」）、判断と描画にかかった秒数、それぞれのプロンプト
 
-- 左：相談者の発言と応答、目指すゴールと変更の根拠、応答にかかった秒数、応答 LLM に送ったプロンプトと出力
-- 右：そのターンでイラストに取りかかったときは、描いた絵（または「描き直さないと判断した」「描けなかった」）、判断と描画にかかった秒数、指示文を作るためのプロンプト、画像モデルに渡したプロンプト
+## 実験の流れ
 
-## 仕組み
+参加者は全員同じ URL を開き、次の順に進みます。どの画面を出すかは `participants.status`（`pre` → `chat` → `post` → `done`）で決めます。
+
+1. **説明と同意**（`texts/consent.md`）：同意した時点で匿名 ID を作り、群を割り当て、URL に `?pid=<匿名 ID>` を付ける
+2. **事前アンケート**（`survey.py` の `PRE_ITEMS`）：必須の項目にすべて答えるまで進めない
+3. **チャット**（`texts/chat_instructions.md`）：`MIN_TURNS` 回やりとりすると「チャットを終える」を押せるようになり、`MAX_TURNS` 回で入力欄が閉じる。群3だけ右にイラストが出る（チャットの列の幅は3群で同じ）
+4. **事後アンケート**（`survey.py` の `POST_ITEMS`）
+5. **終了**：全員共通の完了コード（`COMPLETION_CODE`）と、参加確認フォームへのリンク（`CONFIRMATION_FORM_URL`）を出す
+
+- どの画面でも、一番下に相談窓口（`texts/support.md`）を出す（3群とも同じ）
+- リロードしても、URL の `?pid=` から同じ ID で続きを再開する。チャット中なら、記録から会話履歴と最後のイラストを読み直す
+- `status = done` の ID で開き直すと、終了画面だけが出る
+
+### 群の割り当て
+
+同意した時点で、各群の割り当て済みの人数（途中でやめた人も含む）を数え、一番少ない群に入れます（同じ人数ならランダム）。途中でやめた人が出て偏ったときは、環境変数 `ASSIGN_CONDITIONS`（例：`3`、`2,3`）で割り当てる群を絞って追加で募集します。同時に同意した2人が同じ群に入ることはあり得ます。
+
+### 実験の前に決めて書き換えるもの
+
+| 何を | どこで |
+|---|---|
+| 説明文・教示文・学内の相談窓口（`【要記入】` の箇所） | `texts/` |
+| アンケートの項目（属性以外は仮） | `survey.py` |
+| ベースラインのプロンプト（空にするとシステムプロンプトなし） | `prompt/baseline.md` |
+| チャットの終わり方（`MIN_TURNS` / `MAX_TURNS`） | `experiment.py` |
+| 完了コード・参加確認フォームの URL | Secrets / `.env` の `COMPLETION_CODE` / `CONFIRMATION_FORM_URL` |
+| 実施バージョン（本番の途中でプロンプトや画面を変えたら上げる） | `experiment.py` の `EXPERIMENT_VERSION` |
+
+## 記録
+
+記録は `chat_log.py` が書きます。保存先は、`SUPABASE_URL` があれば Supabase、無ければローカルの `logs/app/` です。どのテーブルにも氏名・メールアドレス・学籍番号・時刻は入れません。
+
+| 記録 | 作るとき | 中身 |
+|---|---|---|
+| `participants` | 同意したとき | 匿名 ID、群、段階（`status`）、事前・事後アンケートの回答、チャットの記録の ID、参加した日付、各段階にかかった秒数（`durations`）、実施バージョン |
+| `chat_sessions` | 事前アンケートを終えてチャットに進んだとき | 対話を始めたときの構成（群、コミット、モデル、プロンプト全文、群3ではイラストの設定） |
+| `chat_turns` | ターンが終わるたび | 1行 = 1ターン（下の表） |
+| `chat-images`（ストレージ） | 群3でイラストを描き直したとき | `<セッション ID>/turnNN.png` |
+
+| `chat_turns` の中身 | |
+|---|---|
+| 毎ターン | 相談者の発言（メールアドレスと電話番号は伏せ字）、応答、ゴール、変更の根拠、既定値に倒れたか（群1では空）、チャット開始からの経過秒数、応答 LLM に送ったプロンプトと出力（補正する前）、応答にかかった秒数 |
+| イラストに取りかかったターン | 描き直したか、指示文を作るためのプロンプト、画像モデルに渡したプロンプト、画像ファイル名、判断と描画それぞれにかかった秒数、描けなかったときはそのエラー |
+
+ローカルに保存するときは、次の形になります。`logs/app/` には相談の中身が入るので、`.gitignore` に入れて GitHub には上げません。
+
+```
+logs/app/participants/<匿名 ID>.json … participants の1行
+logs/app/<セッション ID>/
+  config.json        … chat_sessions の config
+  turns.jsonl        … chat_turns（1行 = 1ターン）
+  images/turnNN.png  … chat-images
+```
+
+## 個人情報を残さないための処理
+
+- アプリには氏名・メールアドレス・学籍番号を入力させない。メールアドレスは、終了画面からリンクする別のフォームで完了コードと一緒に集める。完了コードは全員共通にする（1人ずつ違うコードにすると、コードから匿名 ID をたどれてしまう）
+- 参加者の発言と自由記述は、メールアドレスと電話番号の形をした文字列を伏せ字にしてから LLM に送り、保存する（`privacy.py`）。実名や学校名は機械的には見分けられないので、画面の注意書きで「書かないでください」と伝える
+- 時刻は残さず、日付と経過秒数だけを残す。セッション ID も日時を含まないランダムな16文字。各段階の秒数（`durations`）は、リロードした場合はその前後の空白を数えず、再開した回数を `resumed` に残す
+- 相談内容と LLM の出力を `print` しない。例外はすべて `app.py` で捕まえ、ログには種類だけを出す（`log_error`）。Streamlit に例外を渡すと、メッセージとトレースバックがそのままログに出るため（データベースのエラーには保存しようとした行の中身が、応答の検証エラーには LLM の出力が入ることがある）。`app.py` に例外を捕まえない処理を足さないでください
+- ターンを記録できなかったときは、そのターンを画面からも消し、参加者に送り直してもらう（画面と記録を食い違わせない）
+- 想定外のエラーでも、参加者の画面には一般的なメッセージだけを出す（`.streamlit/config.toml` の `client.showErrorDetails = "none"`）。この設定は画面に出すものを絞るだけで、詳しい内容はログ側に出るので、ログの対策は上の `log_error` で行う
+
+## 応答とイラストの仕組み
 
 LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出しています。
 
@@ -76,9 +130,12 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
 |---|---|---|
 | 応答・イラストの指示文 | `gemini-3.8-flash`（temperature 0） | `agent.py` の `MODEL` |
 | イラストの描画 | `gpt-image-2.5-flare`（`1536x1024`） | `visualizer.py` の `IMAGE_MODEL` |
-| 評価での相談者役 | `gemini-3.5-flash-lite`（temperature 0.7） | `eval/simulator.py` の `SIM_MODEL` |
 
-### 応答の生成
+### ベースライン（群1）
+
+`respond_baseline` は、`prompt/baseline.md` をシステムプロンプトにし、会話履歴をそのままチャットメッセージとして送ります。ゴールの判断はせず、返り値は群2・群3と同じ `Reply` の形です（ゴールと根拠は空）。
+
+### ナラティブセラピー型（群2・群3）
 
 1回の発話に対して、LangChain の `create_agent` で作ったエージェントを1回だけ呼び出し（`respond`）、ゴールの判断と応答の生成を同時に行います。
 
@@ -104,15 +161,15 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
 
 **履歴の持ち方**：
 
-- LangChain の `InMemoryChatMessageHistory` で会話ごとに持ち、`respond` に渡す（チャット画面では `st.session_state`、評価では1会話ごとに新しく作る）
+- LangChain の `InMemoryChatMessageHistory` で持ち、`st.session_state` に置いて応答関数に渡す
 - 相談者の発言を `HumanMessage`、応答を `AIMessage` として記録し、そのターンの目指すゴール・変更の根拠・既定値に倒れたかを `AIMessage` の `additional_kwargs` に残す
 - プロンプトにはチャットメッセージとしてではなく、「0. [user] …」「1. [assistant] …」の番号付きのテキストにして `prompt/user.md` に埋め込む
 
-### 振り返りのイラスト
+### 振り返りのイラスト（群3）
 
 相談者の発言が3回目ごと（3, 6, 9…回目。`visualizer.py` の `ILLUSTRATION_EVERY`）に、相談者の考え・感情・対人関係・気づき・今後の方向性を、グラフィックファシリテーション風の横長の1枚絵にします（`visualizer.py`）。
 
-- 発言を送った時点で、応答を待たずに応答づくりと並行して描く
+- 発言を送った時点で、応答を待たずに応答づくりと並行して描く。描いている間は次の発言を送れない
 - 材料は今回の発言までの対話ログ（今回の応答は含まない）
 
 処理は2回の呼び出しに分けています。画像モデルは Responses API の `model` には指定できず、Gemini からは OpenAI の画像生成ツールを呼べないためです。
@@ -125,7 +182,7 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
    - 前回画像があれば、それを下敷きに編集する（`images.edit`）
    - 描き直さないと判断したときは、前回の画像をそのまま使う
 
-表示中の画像は `st.session_state.illustration` に持ちます。描けなかったときは画面にエラーを出し、前回の画像のままにします。評価（`eval/`）では描きません。
+描けなかったときは画面にエラーを出し、前回の画像のままにします。
 
 ## ファイル構成
 
@@ -133,193 +190,74 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
 
 | パス | 内容 |
 |---|---|
-| `agent.py` | モデルの設定、4つのゴールの focus 文（到達状態の説明）、出力の形（`CounselingOutput`）、ゴールの判断・応答生成の処理（`respond`）。LiteLLM の接続先（`litellm_settings`）、LLM の作成（`make_llm`）、構造化出力で返すエージェントの作成と呼び出し（`create_structured_agent` / `ask_agent`）は `visualizer.py` や `eval/simulator.py` でも使う。直接実行するとターミナルで会話できる |
-| `visualizer.py` | 対話ログから振り返りのイラストを生成・更新する（`update_illustration`）。画像と、そのときのプロンプトを `Illustration` で返す |
-| `app.py` | Streamlit のチャット画面。`st.session_state` に持つ会話履歴から画面を描き直し、1ターンごとに `chat_log.py` で記録する |
-| `chat_log.py` | チャット画面での対話を記録し、読み返すための読み込みもする。保存先はローカルのファイル（`logs/app/`）か Supabase |
+| `app.py` | 実験のアプリ。`participants.status` で同意・事前アンケート・チャット・事後アンケート・終了の画面を切り替える |
+| `experiment.py` | 群ごとの設定（応答関数、イラストの有無）、チャットの終わり方、完了コード、群の割り当て、実施バージョン |
+| `agent.py` | 応答の生成。ベースライン（`respond_baseline`）とナラティブセラピー型（`respond`）、4つのゴールの focus 文、LiteLLM の接続先と LLM の作成。直接実行するとターミナルで会話できる |
+| `visualizer.py` | 対話ログから振り返りのイラストを生成・更新する（`update_illustration`） |
+| `survey.py` | 事前・事後アンケートの項目と、フォームでの表示 |
+| `privacy.py` | メールアドレスと電話番号を伏せ字にする |
+| `chat_log.py` | 参加者と対話を記録し、読み返すための読み込みもする。保存先は Supabase かローカルのファイル（`logs/app/`） |
 | `dev_viewer.py` | 開発者用の閲覧サイト |
-| `ui.py` | チャット画面と閲覧サイトで使う表示部品（ゴールの表示、イラストの列の固定、合言葉の入口） |
+| `ui.py` | アプリと閲覧サイトで使う表示部品（画面の文章の読み込み、相談窓口、イラストの列の固定、合言葉の入口） |
+| `texts/` | 画面に出す文章（同意の説明 `consent.md`、チャットの教示文 `chat_instructions.md`、相談窓口 `support.md`） |
+| `.streamlit/config.toml` | Streamlit の設定（エラーの詳細を画面に出さない） |
 
 **プロンプト**
 
 | パス | 内容 |
 |---|---|
-| `prompt/system.md` | システムプロンプト（基本方針・ゴール一覧・ナラティブセラピー・応答の生成方法・制約条件）。ゴール一覧の `{goal_names}` `{goal_list}` は `agent.py` の `methods` から埋める |
-| `prompt/user.md` | 毎ターン送るプロンプト（現在のターン・現在のゴール・これまでの会話と、出力の指示） |
-| `prompt/visualize_v2.md` | 振り返りのイラストを描き直すかどうかと、画像の指示文を返答用の LLM に決めてもらうシステムプロンプト |
+| `prompt/baseline.md` | 群1のシステムプロンプト。空にするとシステムプロンプトを付けずに呼ぶ |
+| `prompt/system.md` | 群2・群3のシステムプロンプト（基本方針・ゴール一覧・ナラティブセラピー・応答の生成方法・制約条件）。ゴール一覧の `{goal_names}` `{goal_list}` は `agent.py` の `methods` から埋める |
+| `prompt/user.md` | 群2・群3で毎ターン送るプロンプト（現在のターン・現在のゴール・これまでの会話と、出力の指示） |
+| `prompt/visualize_v2.md` | イラストを描き直すかどうかと、画像の指示文を返答用の LLM に決めてもらうシステムプロンプト |
 | `prompt/visualize_user.md` | イラストの指示文を作る LLM に送るプロンプト（対話ログ全体と前回画像の有無） |
-| `prompt/archive/` | 今は使っていない、これまでのプロンプト（`memo*.md`、イラスト用の旧版 `visualize.md`）。コードからは読み込まない |
 
-**評価**
-
-| パス | 内容 |
-|---|---|
-| `eval/cases2.yml` | 評価用の相談ケース（発話の台本、または相談者 LLM の設定）。`run.py` の既定 |
-| `eval/cases.yaml` | 以前の相談ケース。`--cases-file eval/cases.yaml` で使える |
-| `eval/run.py` | ケースを実際に流し、構成と出力を `logs/` に記録する。実行前に、変わった条件を基準の実行と比べる |
-| `eval/simulator.py` | 相談者を演じる LLM。ボットの返答に応じて次の発言を作る |
-| `eval/conditions.py` | 実験条件の指紋を作り、2回の実行で変わった条件を数える |
-| `eval/compare.py` | 2回分の実行結果を並べた Markdown を作る（1回分だけの表示もできる） |
-
-**記録・その他**
+**Supabase**
 
 | パス | 内容 |
 |---|---|
-| `logs/` | 評価の実行ごとの記録（`run.py` が作る） |
-| `logs/app/` | チャット画面での対話の記録（`chat_log.py` が作る）。git 管理外 |
-| `supabase/schema.sql` | Cloud で記録に使う Supabase のテーブルとバケットを作る SQL |
-| `メモ.md` | 対話設計の勉強会メモ |
+| `supabase/schema.sql` | テーブル（`participants` / `chat_sessions` / `chat_turns`）と非公開バケット（`chat-images`）を作る SQL（新しいプロジェクト用） |
+| `supabase/migrate_to_experiment.sql` | 実験前（v2）から使っているプロジェクトを、実験のアプリで使えるようにする SQL |
+
+## Supabase を用意する
+
+試運転のデータが本番に混ざらないよう、プロジェクトは本番用と開発用に分けます。
+
+1. プロジェクトを東京リージョン（Northeast Asia (Tokyo)）に作る。作成時の設定は次のとおりにする
+   - Enable Data API：ON（アプリはこの API で読み書きする）
+   - Grant API access to new tables automatically：OFF（必要な権限は `schema.sql` で secret キーにだけ付ける）
+   - Enable RLS on new tables automatically：ON
+2. SQL Editor で [`supabase/schema.sql`](supabase/schema.sql) を実行する。実験前から使っているプロジェクトには、代わりに [`supabase/migrate_to_experiment.sql`](supabase/migrate_to_experiment.sql) を実行する
+3. Project Settings → API Keys の「Publishable and secret API keys」タブで secret キー（`sb_secret_…`）を作ってコピーし、Project URL（`https://<プロジェクト ID>.supabase.co`）も控える
+4. ダッシュボードにログインできるのは研究者だけにし、二段階認証を設定する
+
+テーブルは RLS を有効にしてポリシーを作っていないので、publishable キー（旧 `anon` キー）では読めません。secret キーはすべてのデータを読み書きできるので、アプリの Secrets と研究者の `.env` 以外には置かないでください。
+
+テストで作った参加者は、`participants` の行を消すと、ひも付いた `chat_sessions` と `chat_turns` も一緒に消えます。ストレージの画像は自動では消えないので、手で消してください。
 
 ## Streamlit Community Cloud にデプロイする
 
-同じリポジトリの `main` から、チャット画面と閲覧サイトを別々のアプリとしてデプロイします。Cloud ではファイルに書いた記録が再起動で消え、2つのアプリは互いのファイルを読めないため、記録は Supabase に置きます。
+実験のアプリ（`app.py`）だけをデプロイします。閲覧サイトはデプロイせず、研究者の PC で動かします。
 
-| | チャット画面 | 閲覧サイト |
-|---|---|---|
-| Main file path | `app.py` | `dev_viewer.py` |
-| 公開範囲 | 公開（URL を知っていれば開ける） | 非公開（研究室メンバーをメールで招待） |
-| 入口 | 合言葉（`APP_PASSWORD`） | 合言葉（`VIEWER_PASSWORD`） |
-
-### 1. Supabase を用意する
-
-1. プロジェクトを東京リージョン（Northeast Asia (Tokyo)）に作る
-2. SQL Editor で [`supabase/schema.sql`](supabase/schema.sql) を実行する（テーブル `chat_sessions` / `chat_turns` と、非公開バケット `chat-images` ができる）
-3. Project Settings → API Keys の「Publishable and secret API keys」タブで secret キー（`sb_secret_…`）を作ってコピーし、Project URL（`https://xxxx.supabase.co`）も控える
-
-テーブルは RLS を有効にしてポリシーを作っていないので、publishable キー（旧 `anon` キー）では読めません。secret キー（`sb_secret_…`）はすべてのデータを読み書きできるので、アプリの Secrets 以外には置かないでください。
-
-### 2. アプリを作る
-
-[share.streamlit.io](https://share.streamlit.io) で「Create app」から、このリポジトリ・`main`・Main file path を指定します。Advanced settings で Python 3.12 を選び、Secrets に次を書きます（最上位のキーは環境変数として渡され、`.env` と同じように読まれます）。
-
-チャット画面：
+[share.streamlit.io](https://share.streamlit.io) で「Create app」から、このリポジトリ・`main`・Main file path `app.py` を指定します。Advanced settings で Python 3.12 を選び、Secrets に次を書きます（最上位のキーは環境変数として渡され、`.env` と同じように読まれます）。
 
 ```toml
 LITELLM_BASE_URL = "<プロキシの URL>"
 LITELLM_API_KEY = "<API キー>"
-SUPABASE_URL = "<Project URL>"
+SUPABASE_URL = "https://<プロジェクト ID>.supabase.co"
 SUPABASE_SECRET_KEY = "<secret キー（sb_secret_…）>"
-APP_PASSWORD = "<参加者に伝える合言葉>"
+COMPLETION_CODE = "<全員共通の完了コード>"
+CONFIRMATION_FORM_URL = "<参加確認フォームの URL>"
 ```
 
-閲覧サイト（LLM のキーは渡さない）：
-
-```toml
-SUPABASE_URL = "<Project URL>"
-SUPABASE_SECRET_KEY = "<secret キー（sb_secret_…）>"
-VIEWER_PASSWORD = "<研究室内の合言葉>"
-```
-
-リポジトリが private なので、アプリは非公開で作られます。チャット画面だけ、Settings → Sharing で公開に切り替えます。閲覧サイトは Sharing で研究室メンバーのメールアドレスを招待します。
-
-### ローカルで Supabase に書いて試す
-
-`.env` に `SUPABASE_URL` と `SUPABASE_SECRET_KEY` を足すと、ローカルでも Supabase に記録し、閲覧サイトも Supabase から読みます。消すと `logs/app/` に戻ります。合言葉（`APP_PASSWORD` / `VIEWER_PASSWORD`）も、書いたときだけ入口に出ます。
+リポジトリが private なので、アプリは非公開で作られます。Settings → Sharing で公開に切り替えます。
 
 ### 注意
 
-- `main` に push すると、両方のアプリが自動で更新されます。実験中は `main` へのマージに気をつけてください
-- 合言葉が漏れると、誰でも LLM・画像生成の料金を使えます。漏れたら Secrets で変えてください（アプリは自動で再起動します）
-- 中高生の相談の中身を外部サービス（Streamlit・Supabase・LLM の提供元）に送ります。研究倫理審査や同意の取り方は、研究室で確認してください
+- `main` に push すると、アプリが自動で更新されます。実験中は `main` へのマージに気をつけてください
+- 合言葉の入口が無いので、URL を知っていれば誰でも始められ、LLM・画像生成の料金を使えます。URL は参加者にだけ送ってください
+- アプリは国外のサーバで動き、標準出力・エラー出力（`print` や捕まえていない例外）が管理画面のログに残ります。ログの保持期間と運営側がどこまで見られるかは Streamlit（Snowflake）の規約で確認し、倫理審査の書類と同意書に「アプリは国外のサーバで動くが、保存は国内の Supabase だけ」と書いてください
 - しばらく使われないアプリはスリープし、次に開いた人は起動を少し待ちます
-
-## プロンプト変更の効果を記録・比較する
-
-システムプロンプトや構成を変えたとき、同じ相談に対して挙動がどう変わったかを記録するための仕組みです。
-
-### 1. 変更をコミットしてから実行する
-
-```sh
-git add agent.py prompt
-git commit -m "システムプロンプトに収束要件を追加する"
-uv run python eval/run.py --label "システムプロンプトに収束要件を追加する" --repeat 3
-```
-
-| オプション | 意味 |
-|---|---|
-| `--label` | この実行で何を変えたかのメモ |
-| `--repeat N` | 各ケースを N 回ずつ実行する（LLM の出力は毎回揺れるので 3 回以上がおすすめ） |
-| `--case ID` | 指定したケースだけを実行する（複数回指定できる） |
-| `--cases-file PATH` | ケースのファイル（省略時は `eval/cases2.yml`） |
-| `--baseline logs/<実行>` | 条件を比べる基準の実行（省略時は直近の実行） |
-| `--allow-multi` | 変わった条件が2つ以上でも実行する |
-| `--allow-dirty` | `agent.py`・`prompt/`・`eval/` に未コミットの変更があっても実行する |
-
-結果は `logs/<日時>_<コミットID>[-dirty]/` に保存されます。
-
-| ファイル | 内容 |
-|---|---|
-| `config.json` | ラベル、git のコミット、モデルと temperature、プロンプト全文（システムプロンプト・毎ターンのプロンプト・相談者）、ゴールの focus 文、ケース定義、条件の指紋（`fingerprint`）、基準の実行（`baseline`）と変わった条件（`changed`） |
-| `git.diff` | `agent.py`・`prompt/`・`eval/` の未コミットの差分（`--allow-dirty` のときのみ） |
-| `results.jsonl` | 1行 = 1会話。ターンごとに発話・選ばれたゴール（`method`）・変更の根拠（`reason`）・既定値に倒れたか（`method_fallback`）・応答（`reply`）を記録 |
-
-### 1回の実行で変える条件は1つにする
-
-`run.py` は実行前に、基準の実行と次の「条件」を比べ、変わったものを表示します。2つ以上変わっていたら止まります。変わった条件が0個のときは、同じ条件での再実行（ばらつきの確認）として記録します。
-
-| 条件 | 中身 |
-|---|---|
-| `system_prompt` / `turn_prompt` | `prompt/system.md` にゴールの一覧を埋めたもの / `prompt/user.md` |
-| `method:<ゴール名>` | ゴールごとの focus 文（ゴールごとに1つと数える） |
-| `method_set` | ゴールの顔ぶれと並び順 |
-| `bot_model` / `bot_temperature` | ボットのモデルと temperature |
-| `sim_model` / `sim_temperature` / `sim_prompt` | 相談者 LLM のモデル・temperature・プロンプト |
-| `case:<id>` | ケースの定義（両方の実行にあるケースだけ比べる） |
-| `code` | `agent.py` と `eval/simulator.py` の、プロンプト以外の処理（コメントや docstring の変更は数えない） |
-
-未コミットの変更があると実行しません。コミットしてから実行すれば「コミット1つ = 実験条件1つ」と対応し、後から `git show <コミットID>:prompt/system.md` で当時のコードを確認できます。
-
-### 2. 結果を読む・比べる
-
-```sh
-uv run python eval/compare.py --latest           # 直近2回を比較（1回分しかなければその1回を表示）
-uv run python eval/compare.py logs/<A> logs/<B>  # 指定した2回を比較
-uv run python eval/compare.py logs/<実行>        # 指定した1回を表示
-```
-
-`logs/compare_<A>__<B>.md`（1回分の表示なら `logs/show_<実行>.md`）が作られます。VS Code で開いて `Cmd + Shift + V` を押すと、プレビューで読めます。比較の Markdown には次の内容が入ります。
-
-- A と B で変わった条件（2つ以上なら ⚠️）
-- 構成の違い（変わった項目に ⚠️）とシステムプロンプトの diff
-- 選ばれたゴールの分布
-- 集計：ターン数、返答1つあたりの「？」の数、返答の長さ、相談者が自分で会話を終えた割合（`[終了]` で終われた頃の実行のみ）、隠れた話を引き出せた会話の数
-- ケース・ターンごとの返答の横並び（記録係があった頃の実行では、記録を折りたたみで表示）
-
-### 結果を読むときの注意
-
-- temperature はボットが 0、相談者 LLM が 0.7 です。0 でも出力は毎回同じになるとは限らないので、結果を比べるときは `--repeat` で複数回分を見てください。
-- 相談者 LLM のケースでは、条件ごとに会話の中身が変わります。ターンごとの横並びより、集計の数字とゴールの分布で比べてください。
-- 「隠れた話を引き出せた」は keywords の部分一致なので目安です。
-
-### テストケースを追加する
-
-`eval/cases2.yml` に、既存のブロックをコピーして追記します。`id` はほかのケースと重ならないようにし、インデントにはスペースを使います（タブは使えません）。ケースは2種類あります。
-
-**台本ケース**：相談者の発話を順に並べます。ボットの返答には反応しません。
-
-```yaml
-- id: club_activity
-  description: 部活での人間関係
-  turns:
-    - 部活の先輩に怒られてから、練習に行くのが怖い。
-    - 先週の試合のあと、みんなの前で言われた。
-```
-
-**相談者 LLM のケース**：LLM が相談者を演じ、ボットの問いに答えます（`eval/simulator.py`）。相談者 LLM にはボットの返答だけを渡し、目指すゴールやその根拠は見せません。会話は `max_turns` に達するまで続き、相談者 LLM から会話を終えることはありません。
-
-```yaml
-- id: club_activity_sim
-  mode: simulated
-  description: 部活での人間関係（相談者 LLM）
-  persona: 中学2年生。先輩に強く言われると黙ってしまう。
-  opening: 部活の先輩に怒られてから、練習に行くのが怖い。   # 最初の発言は固定
-  facts:                    # 聞かれたら答えてよい事実
-    - 先週の試合のあと、みんなの前で言われた
-  hidden:                   # 具体的に聞かれたときだけ話すこと
-    - text: 同じ学年の友達が、あとで「気にしなくていいよ」と言ってくれた
-      keywords: [友達, 気にしなくていい]   # 相談者の発言にどれかが出たら「引き出せた」と数える
-  max_turns: 10             # ボットの返答の最大回数
-```
 
 ## ブランチとコミットのルール
 
@@ -330,25 +268,16 @@ uv run python eval/compare.py logs/<実行>        # 指定した1回を表示
 | 種類 | 対象 | 例 |
 |---|---|---|
 | `prompt` | `prompt/` のプロンプト・`agent.py` のゴールの focus 文 | `prompt/goal-rewrite` |
-| `eval` | 評価ケース（`eval/cases2.yml`）・相談者 LLM・評価スクリプト | `eval/mio-persona` |
-| `app` | チャット画面（`app.py`）や処理の流れ（`agent.py`） | `app/history-display` |
-| `docs` | README・メモ | `docs/branch-rules` |
+| `app` | アプリの画面や処理の流れ、記録 | `app/history-display` |
+| `docs` | README・`texts/` の文章 | `docs/consent-text` |
 
 作業が終わったら `main` にマージし、ブランチはローカルと GitHub の両方から削除します。
 
 ### コミット名
 
-- 日本語で、「何を、どう変えたか」を1文で書きます。文末は「〜する」の形にそろえます。
-  - 例：`手法の判断と応答生成を1回の LLM 呼び出しにまとめる`
-  - 例：`評価ケースに成績と親のプレッシャーの相談を追加する`
-- 1コミットで変える実験条件は1つにします（[1回の実行で変える条件は1つにする](#1回の実行で変える条件は1つにする)）。コミット名がそのまま、その実行で何を変えたかの記録になります。`run.py` の `--label` にも同じ文を使います。
-- 実験ログ（`logs/`）は、条件を変えるコミットとは別のコミットにします。
-  - 例：`実験ログを追加する`、`cases2.yml での実験ログを追加する`
+日本語で、「何を、どう変えたか」を1文で書きます。文末は「〜する」の形にそろえます。
 
-### GitHub CLI の向き先
+- 例：`手法の判断と応答生成を1回の LLM 呼び出しにまとめる`
+- 例：`チャットの終わり方をターン数で区切るようにする`
 
-このリポジトリには `upstream`（旧リポジトリ `counseling-chat`）のリモートもあるため、`gh` が PR を旧リポジトリに作ろうとすることがあります。最初に一度、向き先を固定してください。
-
-```sh
-gh repo set-default sgraa04-97/counseling-chat-v2
-```
+本番の実験を始めた後にプロンプトや画面を変えたときは、同じコミットで `experiment.py` の `EXPERIMENT_VERSION` も上げます。
