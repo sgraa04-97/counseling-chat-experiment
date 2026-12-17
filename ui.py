@@ -33,13 +33,6 @@ def load_text(file_name, **values):
     return text.format(**values) if values else text
 
 
-def show_support_contacts():
-    """相談窓口の案内。研究者から参加者に連絡できないため、どの画面でも、どの群でも同じものを一番下に出す"""
-    st.divider()
-    with st.container(border=True):
-        st.markdown(load_text("support.md"))
-
-
 def pin_illustration_column():
     """イラストの列（st.container(key="illustration") を入れた列）を画面に固定する。
     チャットをスクロールしても、イラストが見えたままになる"""

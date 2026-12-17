@@ -27,7 +27,7 @@ import experiment
 import survey
 import visualizer
 from privacy import mask
-from ui import load_text, pin_illustration_column, show_support_contacts
+from ui import load_text, pin_illustration_column
 
 
 GENERIC_ERROR = "うまく処理できませんでした。お手数ですが、ページを再読み込みしてください。"
@@ -343,4 +343,3 @@ try:
 except Exception as e:
     log_error("処理を続けられませんでした", e)
     st.error(GENERIC_ERROR)
-show_support_contacts()

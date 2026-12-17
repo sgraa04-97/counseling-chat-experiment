@@ -68,7 +68,6 @@ CONFIRMATION_FORM_URL=<参加確認フォームの URL>
 4. **事後アンケート**（`survey.py` の `POST_ITEMS`）
 5. **終了**：全員共通の完了コード（`COMPLETION_CODE`）と、参加確認フォームへのリンク（`CONFIRMATION_FORM_URL`）を出す
 
-- どの画面でも、一番下に相談窓口（`texts/support.md`）を出す（3群とも同じ）
 - リロードしても、URL の `?pid=` から同じ ID で続きを再開する。チャット中なら、記録から会話履歴と最後のイラストを読み直す
 - `status = done` の ID で開き直すと、終了画面だけが出る
 
@@ -80,7 +79,7 @@ CONFIRMATION_FORM_URL=<参加確認フォームの URL>
 
 | 何を | どこで |
 |---|---|
-| 説明文・教示文・学内の相談窓口（`【要記入】` の箇所） | `texts/` |
+| 説明文・教示文（`【要記入】` の箇所） | `texts/` |
 | アンケートの項目（属性以外は仮） | `survey.py` |
 | ベースラインのプロンプト（空にするとシステムプロンプトなし） | `prompt/baseline.md` |
 | チャットの終わり方（`MIN_TURNS` / `MAX_TURNS`） | `experiment.py` |
@@ -198,8 +197,8 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
 | `privacy.py` | メールアドレスと電話番号を伏せ字にする |
 | `chat_log.py` | 参加者と対話を記録し、読み返すための読み込みもする。保存先は Supabase かローカルのファイル（`logs/app/`） |
 | `dev_viewer.py` | 開発者用の閲覧サイト |
-| `ui.py` | アプリと閲覧サイトで使う表示部品（画面の文章の読み込み、相談窓口、イラストの列の固定、合言葉の入口） |
-| `texts/` | 画面に出す文章（同意の説明 `consent.md`、チャットの教示文 `chat_instructions.md`、相談窓口 `support.md`） |
+| `ui.py` | アプリと閲覧サイトで使う表示部品（画面の文章の読み込み、イラストの列の固定、合言葉の入口） |
+| `texts/` | 画面に出す文章（同意の説明 `consent.md`、チャットの教示文 `chat_instructions.md`） |
 | `.streamlit/config.toml` | Streamlit の設定（エラーの詳細を画面に出さない） |
 
 **プロンプト**
