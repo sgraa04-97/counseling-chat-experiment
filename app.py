@@ -228,26 +228,53 @@ def show_finish_button(participant, n_turns):
         st.caption(f"あと{experiment.MAX_TURNS - n_turns}回やりとりすると、チャットが終わります")
 
 
-def message_box(slot, closed):
+def message_box(form_slot, waiting_area, closed):
     """入力欄と送信ボタン。送信されたら、その文章（前後の空白を除く）を返す。それ以外は None。
     Enter は改行で、送信は「送信」ボタンか ⌘+Enter（Windows は Ctrl+Enter）。日本語の変換を確定する Enter で送られないようにする。
     送信されたら、返事とイラストがそろって記録を書き終える（このスクリプトの実行が終わる）まで、押せない入力欄に差し替える。
-    待つ間にもう一度送信されると実行がやり直され、このターンの記録が失われるため"""
+    待つ間にもう一度送信されると実行がやり直され、このターンの記録が失われるため。
+    差し替えは、フォームを入れた form_slot（st.empty）を空にして、押せない入力欄を waiting_area に出す形にする
+    （st.empty の中身を、中に複数の要素がある入れ物に置き換えると、ブラウザ側の Streamlit がエラーで止まり画面が真っ白になる）"""
     placeholder = "チャットは終わりです" if closed else "メッセージを入力（Enter で改行）"
-    with slot.form("message_form", clear_on_submit=True, border=False):
-        text = st.text_area("メッセージ", placeholder=placeholder, height=100, disabled=closed,
+    with form_slot.form("message_form", clear_on_submit=True, border=False):
+        text = st.text_area("メッセージ", placeholder=placeholder, height=80, disabled=closed,
                             label_visibility="collapsed", key="message_text")
         with st.container(horizontal=True, horizontal_alignment="right"):
             sent = st.form_submit_button("送信", type="primary", disabled=closed)
     text = (text or "").strip()
     if not (sent and text):
         return None
-    with slot.container():
-        st.text_area("メッセージ", placeholder="返事を待っています…", height=100, disabled=True,
+    form_slot.empty()
+    with waiting_area:
+        st.text_area("メッセージ", placeholder="返事を待っています…", height=80, disabled=True,
                      label_visibility="collapsed", key="message_text_waiting")
         with st.container(horizontal=True, horizontal_alignment="right"):
             st.button("送信", type="primary", disabled=True, key="message_send_waiting")
     return text
+
+
+# チャット画面で、会話の枠より上と下（見出し・説明・注意書き・入力欄・終了ボタンの場所・余白）が使う高さ
+CHAT_FIXED_HEIGHT = "31rem"
+
+
+def fit_chat_to_window():
+    """チャット画面全体をブラウザの高さに収め、ページをスクロールさせない（会話の枠の中だけがスクロールする）。
+    ページがスクロールしていると、送信して画面を描き直す間に一部の要素がいったん消えてページが縮み、表示位置が飛ぶため。
+    会話の枠の高さを「画面の高さ − CHAT_FIXED_HEIGHT」にし、送信中に高さが変わる場所（入力欄・終了ボタン）は高さを保ち、イラストも画面の高さに収める"""
+    st.markdown(f"""<style>
+[data-testid="stMainBlockContainer"] {{ padding-top: 1rem; padding-bottom: 1rem; }}
+/* 会話の枠を広く取るため、チャット画面の見出しは小さめにする */
+[data-testid="stMainBlockContainer"] h1 {{ font-size: 1.75rem; padding-top: 0; }}
+/* 外側の枠は flex-basis（flex: 0 0 480px）で高さが決まっているので、height と一緒に flex も上書きする */
+[data-testid="stLayoutWrapper"]:has(> .st-key-messages), .st-key-messages {{
+  height: max(14rem, calc(100vh - {CHAT_FIXED_HEIGHT})) !important;
+  flex: 0 0 auto !important;
+}}
+.st-key-message_box {{ min-height: 9.5rem; }}
+.st-key-finish_box {{ min-height: 2.5rem; }}
+/* 群3のイラストも画面の高さに収める（縦に長くなってページがスクロールしないように） */
+.st-key-illustration img {{ max-height: calc(100vh - 16rem); object-fit: contain; }}
+</style>""", unsafe_allow_html=True)
 
 
 def chat_page(participant):
@@ -263,15 +290,19 @@ def chat_page(participant):
     # チャットの列の幅は3群で同じにする（群1・群2はイラストの列を空けておく）
     chat_col, illustration_col = st.columns([3, 2])
     with chat_col:
-        # 会話は高さを決めた枠の中に出し、新しい発言が来たら一番下まで送る（入力欄がいつも会話のすぐ下に見えるように）
-        messages_area = st.container(height=480, autoscroll=True)
-        input_slot = st.empty()
+        # 会話は高さを決めた枠の中に出し、新しい発言が来たら一番下まで送る（height は自動で送るのに要る。実際の高さは下の CSS）
+        messages_area = st.container(height=480, autoscroll=True, key="messages")
+        with st.container(key="message_box"):
+            form_slot = st.empty()
+            waiting_area = st.container()
         # 終了ボタンの場所。実行し直すたびにいったん空にし、応答とイラストがそろって記録を書き終えてから出す
         # （応答を待つ間に押されて実行がやり直され、このターンの記録が失われるのを防ぐ）
-        finish_slot = st.empty()
+        with st.container(key="finish_box"):
+            finish_slot = st.empty()
+    fit_chat_to_window()
 
     closed = n_turns >= experiment.MAX_TURNS
-    user_input = message_box(input_slot, closed)
+    user_input = message_box(form_slot, waiting_area, closed)
     # メールアドレスと電話番号は、LLM に送る前に伏せ字にする（画面にも伏せた形で出る）
     user_input = mask(user_input) if user_input else None
     user_turn = n_turns + 1
@@ -286,6 +317,9 @@ def chat_page(participant):
         for msg in history.messages:
             with st.chat_message("user" if msg.type == "human" else "assistant"):
                 st.write(msg.content)
+        # 前のターンで起きたことの知らせ（ターンの後に描き直すので、そのとき出したものはここで出し直す）
+        for notice in st.session_state.pop("chat_notices", []):
+            st.error(notice)
         if user_input:
             with st.chat_message("user"):
                 st.write(user_input)
@@ -301,28 +335,36 @@ def chat_page(participant):
     # 返事を作れなかったときは、このターンは記録しないので、描いたイラストも使わない
     previous_illustration = st.session_state.illustration
     illustration = illustration_error = None
-    if condition.illustration:
+    # 最初の発言を送るまでは、イラストの列を出さない（チャットを始める前の画面は3群で同じにする）
+    if condition.illustration and (n_turns or user_input):
         with illustration_col, st.container(key="illustration"):
             illustration, illustration_error = show_illustration(image_future if reply else None)
         if image_future and reply:
             wait_notice.empty()
 
+    notices = []
+    if user_input and not reply:
+        notices.append("うまく返事を作れませんでした。お手数ですが、もう一度送ってください。")
     if reply:
         if save_turn(participant, user_turn, user_input, reply, reply_seconds, illustration, illustration_error):
             participant = st.session_state.participant
             n_turns = user_turn
-            # 最後のターンを終えたら、入力欄を閉じた状態で描き直す
-            if n_turns >= experiment.MAX_TURNS:
-                st.rerun()
+            if illustration_error:
+                notices.append("イラストを描けませんでした。前の絵のまま続けます。")
         else:
             # 記録できなかったターンは無かったことにする（画面と記録をそろえ、リロードしたときに食い違わないようにする）
             del history.messages[-2:]
             st.session_state.illustration = previous_illustration
-            with messages_area:
-                st.error("うまく記録できませんでした。お手数ですが、同じ内容をもう一度送ってください。")
+            notices.append("うまく記録できませんでした。お手数ですが、同じ内容をもう一度送ってください。")
 
     with finish_slot.container():
         show_finish_button(participant, n_turns)
+
+    # 送信したターンを終えたら描き直す。送信中は入力欄を押せない形に差し替えているので、描き直して入力欄を戻す
+    # （最後のターンなら、入力欄を閉じた状態になる）。知らせは描き直した後に出す
+    if user_input:
+        st.session_state.chat_notices = notices
+        st.rerun()
 
 
 # ---- 4. 事後アンケート ----
