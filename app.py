@@ -27,7 +27,7 @@ import experiment
 import survey
 import visualizer
 from privacy import mask
-from ui import load_text, pin_illustration_column, show_support_contacts
+from ui import hide_header, load_text, pin_illustration_column, widen_page
 
 
 GENERIC_ERROR = "うまく処理できませんでした。お手数ですが、ページを再読み込みしてください。"
@@ -86,9 +86,10 @@ def advance(participant, next_status, **fields):
 # ---- 1. 説明と同意 ----
 
 def consent_page():
-    st.markdown(load_text("consent.md", min_turns=experiment.MIN_TURNS, max_turns=experiment.MAX_TURNS))
+    st.markdown(load_text("consent.md", max_turns=experiment.MAX_TURNS))
     agreed = st.checkbox("上の説明を読み、内容を理解したうえで、実験に参加することに同意します")
-    if st.button("同意して始める", type="primary", disabled=not agreed):
+    _, center, _ = st.columns([1, 1, 1])
+    if center.button("同意して始める", type="primary", disabled=not agreed, width="stretch"):
         # 割り当て済みの人数が一番少ない群に入れる
         condition = experiment.assign_condition(chat_log.condition_counts())
         participant = chat_log.create_participant(condition, experiment.EXPERIMENT_VERSION)
@@ -101,8 +102,7 @@ def consent_page():
 
 def pre_page(participant):
     stage_seconds(participant)
-    st.title("事前アンケート")
-    answers = survey.show_survey(survey.PRE_ITEMS, "pre")
+    answers = survey.show_survey(*survey.pre_page(), f"pre_{participant['id']}")
     if answers:
         session_id = chat_log.start_session(participant["id"], participant["condition"])
         advance(participant, "chat", pre_survey=answers, chat_session_id=session_id)
@@ -217,13 +217,37 @@ def finish_chat(participant):
 
 
 def show_finish_button(participant, n_turns):
-    """MIN_TURNS 回やりとりしたら「チャットを終える」を出す。それまでは、あと何回かを出す"""
+    """MAX_TURNS 回やりとりしたら「事後アンケートに進む」を出す。それまでは、あと何回かを出す。
+    参加者が途中でチャットを終えることはできない"""
     if st.session_state.pop("finish_error", False):
-        st.error("うまく処理できませんでした。お手数ですが、もう一度「チャットを終える」を押してください。")
-    if n_turns >= experiment.MIN_TURNS:
-        st.button("チャットを終える", type="primary", on_click=finish_chat, args=(participant,))
+        st.error("うまく処理できませんでした。お手数ですが、もう一度「事後アンケートに進む」を押してください。")
+    if n_turns >= experiment.MAX_TURNS:
+        st.success("チャットは終わりです。お疲れさまでした。")
+        st.button("事後アンケートに進む", type="primary", on_click=finish_chat, args=(participant,))
     else:
-        st.caption(f"あと{experiment.MIN_TURNS - n_turns}回やりとりすると、チャットを終えられます")
+        st.caption(f"あと{experiment.MAX_TURNS - n_turns}回やりとりすると、チャットが終わります")
+
+
+def message_box(slot, closed):
+    """入力欄と送信ボタン。送信されたら、その文章（前後の空白を除く）を返す。それ以外は None。
+    Enter は改行で、送信は「送信」ボタンか ⌘+Enter（Windows は Ctrl+Enter）。日本語の変換を確定する Enter で送られないようにする。
+    送信されたら、返事とイラストがそろって記録を書き終える（このスクリプトの実行が終わる）まで、押せない入力欄に差し替える。
+    待つ間にもう一度送信されると実行がやり直され、このターンの記録が失われるため"""
+    placeholder = "チャットは終わりです" if closed else "メッセージを入力（Enter で改行）"
+    with slot.form("message_form", clear_on_submit=True, border=False):
+        text = st.text_area("メッセージ", placeholder=placeholder, height=100, disabled=closed,
+                            label_visibility="collapsed", key="message_text")
+        with st.container(horizontal=True, horizontal_alignment="right"):
+            sent = st.form_submit_button("送信", type="primary", disabled=closed)
+    text = (text or "").strip()
+    if not (sent and text):
+        return None
+    with slot.container():
+        st.text_area("メッセージ", placeholder="返事を待っています…", height=100, disabled=True,
+                     label_visibility="collapsed", key="message_text_waiting")
+        with st.container(horizontal=True, horizontal_alignment="right"):
+            st.button("送信", type="primary", disabled=True, key="message_send_waiting")
+    return text
 
 
 def chat_page(participant):
@@ -233,25 +257,21 @@ def chat_page(participant):
     n_turns = sum(msg.type == "human" for msg in history.messages)
 
     pin_illustration_column()
-    st.title("チャット")
-    st.markdown(load_text("chat_instructions.md", min_turns=experiment.MIN_TURNS, max_turns=experiment.MAX_TURNS))
+    st.markdown(survey.chat_intro(experiment.MAX_TURNS))
     st.warning("実名や学校名、連絡先など、個人を特定できる情報は書かないでください。", icon=":material/info:")
 
     # チャットの列の幅は3群で同じにする（群1・群2はイラストの列を空けておく）
     chat_col, illustration_col = st.columns([3, 2])
     with chat_col:
-        messages_area = st.container()
+        # 会話は高さを決めた枠の中に出し、新しい発言が来たら一番下まで送る（入力欄がいつも会話のすぐ下に見えるように）
+        messages_area = st.container(height=480, autoscroll=True)
+        input_slot = st.empty()
         # 終了ボタンの場所。実行し直すたびにいったん空にし、応答とイラストがそろって記録を書き終えてから出す
         # （応答を待つ間に押されて実行がやり直され、このターンの記録が失われるのを防ぐ）
         finish_slot = st.empty()
 
-    # 入力欄は画面の下に固定される
-    # 送信したら、返事とイラストがそろって記録を書き終える（このスクリプトの実行が終わる）まで入力できなくする
     closed = n_turns >= experiment.MAX_TURNS
-    user_input = st.chat_input(
-        "「チャットを終える」を押して、アンケートに進んでください" if closed else "メッセージを入力",
-        submit_mode="disable", disabled=closed,
-    )
+    user_input = message_box(input_slot, closed)
     # メールアドレスと電話番号は、LLM に送る前に伏せ字にする（画面にも伏せた形で出る）
     user_input = mask(user_input) if user_input else None
     user_turn = n_turns + 1
@@ -309,8 +329,7 @@ def chat_page(participant):
 
 def post_page(participant):
     stage_seconds(participant)
-    st.title("事後アンケート")
-    answers = survey.show_survey(survey.POST_ITEMS, "post")
+    answers = survey.show_survey(*survey.post_page(), f"post_{participant['id']}")
     if answers:
         advance(participant, "done", post_survey=answers)
         st.rerun()
@@ -334,8 +353,11 @@ PAGES = {"pre": pre_page, "chat": chat_page, "post": post_page, "done": done_pag
 # st.rerun() と st.stop() の例外は BaseException なので、ここでは捕まえずにそのまま通す
 try:
     participant = load_participant()
-    st.set_page_config(page_title="悩み相談チャットの実験",
-                       layout="wide" if participant and participant["status"] == "chat" else "centered")
+    in_chat = participant is not None and participant["status"] == "chat"
+    st.set_page_config(page_title="悩み相談チャットの実験", layout="wide" if in_chat else "centered")
+    hide_header()
+    if not in_chat:
+        widen_page()
     if participant is None:
         consent_page()
     else:
@@ -343,4 +365,3 @@ try:
 except Exception as e:
     log_error("処理を続けられませんでした", e)
     st.error(GENERIC_ERROR)
-show_support_contacts()

@@ -29,8 +29,7 @@ CONDITIONS = {
 }
 
 # チャットの終わり方（ターン数で区切る。時間で区切ると、イラストを描く間入力できない群3だけ話せる回数が減るため）
-# MIN_TURNS 回話すと「チャットを終える」を押せるようになり、MAX_TURNS 回で入力できなくなる
-MIN_TURNS = 10
+# MAX_TURNS 回話すと入力できなくなり、「事後アンケートに進む」が出る（それまでは参加者からチャットを終えられない）
 MAX_TURNS = 15
 
 # 終了画面に出す、全員共通の完了コードと参加確認フォームの URL（Secrets / .env に書く）
@@ -65,7 +64,6 @@ def condition_config(condition):
         "experiment_version": EXPERIMENT_VERSION,
         "condition": condition,
         "condition_name": c.name,
-        "min_turns": MIN_TURNS,
         "max_turns": MAX_TURNS,
         "model": agent.llm.model_name,
         "temperature": agent.llm.temperature,
