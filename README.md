@@ -252,6 +252,14 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
 | `texts/` | 画面に出す文章（同意の説明 `consent.md`、事前アンケート `pre_survey.md`、チャット `chat.md`、事後アンケート `post_survey.md`、5段階の選択肢 `scale.md`） |
 | `.streamlit/config.toml` | Streamlit の設定（エラーの詳細を画面に出さない） |
 
+**負荷テスト**
+
+| パス | 内容 |
+|---|---|
+| `load_test.py` | `LOAD_TEST_FAKE_LLM=1` のときに、返事とイラストを偽物にする設定（待つ秒数、偽物の文と画像） |
+| `loadtest/app_load.py` | A. 本物のブラウザを N 人分動かし、アプリを最初から最後まで通す |
+| `loadtest/llm_load.py` | B. 本物の LLM と画像の API に、N 人分の会話を同時に送る |
+
 **プロンプト**
 
 | パス | 内容 |
@@ -308,6 +316,56 @@ CONFIRMATION_FORM_URL = "<参加確認フォームの URL>"
 - 合言葉の入口が無いので、URL を知っていれば誰でも始められ、LLM・画像生成の料金を使えます。URL は参加者にだけ送ってください
 - アプリは国外のサーバで動き、標準出力・エラー出力（`print` や捕まえていない例外）が管理画面のログに残ります。ログの保持期間と運営側がどこまで見られるかは Streamlit（Snowflake）の規約で確認し、倫理審査の書類と同意書に「アプリは国外のサーバで動くが、保存は国内の Supabase だけ」と書いてください
 - しばらく使われないアプリはスリープし、次に開いた人は起動を少し待ちます
+
+## 負荷テスト
+
+実験の前に、同時に10〜20人が参加しても動くかを2つに分けて確かめます。
+
+| | 何を測るか | 相手 | 費用 |
+|---|---|---|---|
+| A. アプリ（`loadtest/app_load.py`） | Streamlit Community Cloud のアプリが何人まで耐えるか。本物のブラウザを N 人分動かし、同意から終了の画面までを通す | 負荷テスト用に別に作ったアプリ（応答とイラストは偽物） | かからない |
+| B. LLM と画像（`loadtest/llm_load.py`） | LiteLLM プロキシの返事とイラストが、同時に何人分まで返ってくるか（待ち時間と 429 などの失敗） | 本物の API（アプリは通さない） | かかる |
+
+### 偽物の応答とイラスト
+
+環境変数 `LOAD_TEST_FAKE_LLM=1` のときだけ、返事とイラストが偽物になり、API を呼びません（[`load_test.py`](load_test.py)）。本物にかかるおおよその時間（返事5秒、イラストの判断4秒＋描画30秒）だけ待ってから、決まった文と、本物と同じ大きさの単色の画像を返します。待つ秒数は `LOAD_TEST_REPLY_SECONDS` / `LOAD_TEST_PLAN_SECONDS` / `LOAD_TEST_DRAW_SECONDS` で変えられます。画面・記録（Supabase への書き込みと画像のアップロード）は本物のまま動きます。
+
+偽物のときは、全画面の右上に「負荷テスト中」と赤く出し、記録の `experiment_version` を `load-test`、`model` / `image_model` を `fake-load-test` にします。**本番のアプリの Secrets には `LOAD_TEST_FAKE_LLM` を書かないでください。**
+
+### A. アプリ
+
+1. 開発用の Supabase プロジェクトに `schema.sql` を実行しておく（本番のプロジェクトは使わない）
+2. Streamlit Community Cloud に、本番とは別のアプリを作る（同じリポジトリ・負荷テストのブランチ・`app.py`）。Secrets には開発用の Supabase と次を書き、Settings → Sharing で公開にする。`ASSIGN_CONDITIONS = "3"` にすると全員が一番重い群3になる
+
+   ```toml
+   LOAD_TEST_FAKE_LLM = "1"
+   ASSIGN_CONDITIONS = "3"
+   SUPABASE_URL = "https://<開発用プロジェクト ID>.supabase.co"
+   SUPABASE_SECRET_KEY = "<開発用の secret キー>"
+   ```
+
+3. 研究者の PC から、人数を増やしながら実行する（Chrome を使う）
+
+   ```bash
+   uv run --no-project --with playwright python loadtest/app_load.py https://<負荷テスト用>.streamlit.app --users 2 --headed  # まず動きを見る
+   uv run --no-project --with playwright python loadtest/app_load.py https://<負荷テスト用>.streamlit.app --users 10
+   uv run --no-project --with playwright python loadtest/app_load.py https://<負荷テスト用>.streamlit.app --users 20
+   ```
+
+完了した人数、チャット1回の待ち時間（送信してから入力欄が戻るまで。偽物の待ち時間を引いた分がアプリと Supabase の遅れ）、画面ごとの待ち時間を出します。失敗した人は画面のスクリーンショットを、全員の詳細を JSON で `loadtest/results/` に保存します（git には入れない）。20人だと PC 側の Chrome も重くなるので、PC の CPU が張り付いていないかも見てください。
+
+終わったら、負荷テスト用のアプリを消し、開発用の Supabase で `delete from participants where experiment_version = 'load-test';` を実行して記録を消します（ストレージの画像は手で消す）。
+
+### B. LLM と画像
+
+`.env` の LiteLLM の接続先に、アプリと同じ関数（`agent.respond` と `visualizer.update_illustration`）で、N 人分の会話を同時に送ります。1人あたり `--turns` 回（既定3回）送り、3回目に返事と並行してイラストを描きます（群3と同じ形）。始める前に API を呼ぶ回数を表示し、確認を求めます。
+
+```bash
+uv run python loadtest/llm_load.py --users 10   # 返事30回、イラストの判断10回、画像の生成 最大10回
+uv run python loadtest/llm_load.py --users 20   # 返事60回、イラストの判断20回、画像の生成 最大20回
+```
+
+返事とイラストそれぞれの成功数、待ち時間（中央値・最大）、失敗の種類（429・時間切れ・その他）を出します。429 が出る人数が、プロキシかその先の API の上限です。
 
 ## ブランチとコミットのルール
 

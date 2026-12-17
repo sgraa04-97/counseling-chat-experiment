@@ -22,3 +22,6 @@ logs/app/
 
 # Streamlit のローカル用 Secrets（接続情報が入るので GitHub には上げない）
 .streamlit/secrets.toml
+
+# 負荷テストの結果（loadtest/*.py が書く）
+loadtest/results/

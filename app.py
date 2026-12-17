@@ -24,6 +24,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 import chat_log
 import experiment
+import load_test
 import survey
 import visualizer
 from privacy import mask
@@ -408,6 +409,11 @@ try:
     in_chat = participant is not None and participant["status"] == "chat"
     st.set_page_config(page_title="悩み相談チャットの実験", layout="wide" if in_chat else "centered")
     hide_header()
+    if load_test.ENABLED:
+        # 本番で誤って偽物のまま動かしていても気付けるよう、どの画面にも出す（レイアウトを崩さないよう右上に重ねる）
+        st.markdown('<div style="position:fixed;top:0.5rem;right:0.5rem;z-index:999999;background:#d93025;color:#fff;'
+                    'padding:0.3rem 0.8rem;border-radius:0.4rem;font-weight:bold">負荷テスト中：応答とイラストは偽物です</div>',
+                    unsafe_allow_html=True)
     if not in_chat:
         widen_page()
     if participant is None:

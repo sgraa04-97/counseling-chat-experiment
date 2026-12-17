@@ -20,7 +20,7 @@ from agent import load_prompt
 # 相談者の発言が何回目ごとにイラストを生成・更新するか（3 なら 3, 6, 9…回目の送信時）
 ILLUSTRATION_EVERY = 3
 # 画像を描くモデル
-IMAGE_MODEL = "gpt-image-2.5-flare"
+IMAGE_MODEL = "fake-load-test" if agent.load_test.ENABLED else "gpt-image-2.5-flare"
 # 16:9 に一番近い横長のサイズ
 IMAGE_SIZE = "1536x1024"
 # 画質（low / medium / high / auto）
@@ -115,3 +115,16 @@ def update_illustration(messages, previous_image=None):
     image = draw(image_prompt, previous_image)
     return Illustration(image, True, plan_prompt, image_prompt, previous_image is not None,
                         plan_seconds, time.perf_counter() - start)
+
+
+def fake_update_illustration(messages, previous_image=None):
+    """負荷テスト用の偽物のイラスト（load_test.py）。本物の判断と描画にかかる時間だけ待ってから、いつも描き直した扱いで単色の画像を返す"""
+    load_test = agent.load_test
+    time.sleep(load_test.PLAN_SECONDS)
+    time.sleep(load_test.DRAW_SECONDS)
+    return Illustration(load_test.fake_png(), True, "（負荷テスト）", "（負荷テスト）", previous_image is not None,
+                        load_test.PLAN_SECONDS, load_test.DRAW_SECONDS)
+
+
+if agent.load_test.ENABLED:
+    update_illustration = fake_update_illustration

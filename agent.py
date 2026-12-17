@@ -7,6 +7,7 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼ぶ（v
 """
 
 import os
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -20,11 +21,15 @@ from pydantic import BaseModel, Field
 
 load_dotenv()
 
+# 負荷テストのときは応答を偽物にする（load_test.py）。.env を読んだ後に読み込む
+import load_test  # noqa: E402
+
 # このファイルがあるフォルダ（プロンプトファイルを探すときの基準にする）
 BASE_DIR = Path(__file__).parent
 
 # 参加者ごとの応答のばらつきを抑えるため temperature は固定する（0 でも出力が毎回同じになるとは限らない）
-MODEL = "gemini-3.8-flash"
+# 負荷テストで偽物にしているときは、記録の model を見て本物と区別できるようにする
+MODEL = "fake-load-test" if load_test.ENABLED else "gemini-3.8-flash"
 TEMPERATURE = 0
 
 # ゴール名 → focus 文（対話の終わりに相談者がたどり着く状態）。並び順もプロンプトに出る
@@ -66,6 +71,10 @@ def load_prompt(file_name):
 
 def litellm_settings():
     """LiteLLM プロキシの接続先（.env から読む）。ChatOpenAI にも OpenAI クライアントにもそのまま渡せる"""
+    if load_test.ENABLED:
+        # 偽物のときは API を呼ばないので、接続先が無くても動くようにする
+        return {"base_url": os.environ.get("LITELLM_BASE_URL", "http://localhost"),
+                "api_key": os.environ.get("LITELLM_API_KEY", "load-test")}
     return {"base_url": os.environ["LITELLM_BASE_URL"], "api_key": os.environ["LITELLM_API_KEY"]}
 
 
@@ -176,6 +185,25 @@ def respond_baseline(user_input, history):
         AIMessage(reply.text, additional_kwargs={"method": "", "reason": "", "fallback": False}),
     ])
     return reply
+
+
+def fake_respond(user_input, history, baseline=False):
+    """負荷テスト用の偽物の応答（load_test.py）。本物にかかる時間だけ待ってから、決まった文を返す"""
+    time.sleep(load_test.REPLY_SECONDS)
+    method = "" if baseline else "外在化"
+    reply = Reply(method, "", False, load_test.FAKE_REPLY, "（負荷テスト）",
+                  {"content": load_test.FAKE_REPLY} if baseline else
+                  {"next_goal": method, "goal_change_reason": "変更なし", "response": load_test.FAKE_REPLY})
+    history.add_messages([
+        HumanMessage(user_input),
+        AIMessage(reply.text, additional_kwargs={"method": reply.method, "reason": "", "fallback": False}),
+    ])
+    return reply
+
+
+if load_test.ENABLED:
+    respond = fake_respond
+    respond_baseline = lambda user_input, history: fake_respond(user_input, history, baseline=True)  # noqa: E731
 
 
 if __name__ == "__main__":

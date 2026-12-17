@@ -13,7 +13,8 @@ import visualizer
 
 # どのバージョンのアプリで実施したか。participants と chat_sessions の config に残す。
 # 本番の途中でプロンプトや画面を変えたら上げる
-EXPERIMENT_VERSION = "exp-1"
+# 負荷テストで応答を偽物にしているときは load-test にして、本番の記録と分ける
+EXPERIMENT_VERSION = "load-test" if agent.load_test.ENABLED else "exp-1"
 
 
 class Condition(NamedTuple):
