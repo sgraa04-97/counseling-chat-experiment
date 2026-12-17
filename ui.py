@@ -49,8 +49,8 @@ def hide_header():
 [data-testid="stHeader"] { display: none; }
 [data-testid="stMainBlockContainer"] { padding-top: 2rem; }
 /* 入力欄の右下の案内のうち、英語の「Press ⌘+Enter to submit form」だけを消し、文字数（入力に合わせて変わる）は残す。
-   案内は span が並んだもので、2つあるときは1つ目が英語、2つ目が文字数（前に「•」が付く） */
-[data-testid="InputInstructions"] > span:first-child:not(:last-child) { display: none; }
+   案内は span が並んだもので、1つ目が英語、文字数の上限を決めた欄では2つ目が文字数（前に「•」が付く） */
+[data-testid="InputInstructions"] > span:first-child { display: none; }
 [data-testid="InputInstructions"] > span::before { content: none !important; }
 </style>""", unsafe_allow_html=True)
 
