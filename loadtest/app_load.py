@@ -59,23 +59,59 @@ async def wait_app_idle(page):
         "() => !document.querySelector('[data-testid=\"stStatusWidget\"]')", timeout=STEP_TIMEOUT * 1000)
 
 
+async def wait_page_settled(page, quiet_ms=1000):
+    """画面の描き直しが終わるまで待つ。「Running…」の表示も、描き直す前の古い要素（data-stale）も無い状態が quiet_ms 続くまで。
+    混んでいると描き直しが遅れ、途中で選択肢を押すと、描き終わったときに選んだ内容が消えるため"""
+    await page.wait_for_function(
+        """quiet => {
+            const busy = document.querySelector('[data-testid="stStatusWidget"]') || document.querySelector('[data-stale="true"]');
+            const now = performance.now();
+            if (busy || !window.__settledSince) { window.__settledSince = busy ? null : now; return false; }
+            return now - window.__settledSince >= quiet;
+        }""", arg=quiet_ms, polling=200, timeout=STEP_TIMEOUT * 1000)
+    await page.evaluate("() => { window.__settledSince = null; }")
+
+
+async def fill_survey_form(form):
+    """フォームの設問にすべて答える。何度呼んでも同じ答えになる（答えてある設問はそのままにする）"""
+    # 選択肢は、どの設問も先頭を選ぶ
+    for group in await form.locator("[role='radiogroup']").all():
+        if not await group.locator("input:checked").count():
+            await group.locator("label").first.click()
+    # 複数選択は先頭だけチェックする
+    checkboxes = await form.locator("[data-testid='stCheckbox']").all()
+    if checkboxes and not await checkboxes[0].locator("input:checked").count():
+        await checkboxes[0].locator("label").click()
+    for box in await form.locator("textarea:not([disabled])").all():
+        if await box.input_value() != SURVEY_TEXT:
+            await box.fill(SURVEY_TEXT)
+        # 欄から外れて値を確定させる（すぐ送信すると、入れた文がアプリに届く前に送られ、未回答になることがある）
+        await box.blur()
+
+
+async def survey_form_complete(form):
+    """すべての選択肢の設問が選ばれ、すべての自由記述が埋まっているか"""
+    for group in await form.locator("[role='radiogroup']").all():
+        if not await group.locator("input:checked").count():
+            return False
+    for box in await form.locator("textarea:not([disabled])").all():
+        if await box.input_value() != SURVEY_TEXT:
+            return False
+    return True
+
+
 async def answer_survey_pages(page, title, log):
     """アンケートを最後のページまで答える。title の見出しが消えたら（次の画面に進んだら）終わり"""
     for page_no in range(1, 10):
         form = page.locator(SURVEY_FORM).first
         await form.wait_for(timeout=STEP_TIMEOUT * 1000)
-        # 選択肢は、どの設問も先頭を選ぶ
-        for group in await form.locator("[role='radiogroup']").all():
-            await group.locator("label").first.click()
-        # 複数選択は先頭だけチェックする
-        checkboxes = await form.locator("[data-testid='stCheckbox'] label").all()
-        if checkboxes:
-            await checkboxes[0].click()
-        for box in await form.locator("textarea:not([disabled])").all():
-            await box.fill(SURVEY_TEXT)
-            # 欄から外れて値を確定させる（すぐ送信すると、入れた文がアプリに届く前に送られ、未回答になることがある）
-            await box.blur()
-        await page.wait_for_timeout(300)
+        # 描き直しが終わってから答え、送る前に全部答えてあるかを確かめる（外れていたら答え直す）
+        for _ in range(3):
+            await wait_page_settled(page)
+            await fill_survey_form(form)
+            await page.wait_for_timeout(500)
+            if await survey_form_complete(form):
+                break
         before = await page.evaluate(f"() => ({SURVEY_FORM_TEXT})()")
         start = time.monotonic()
         await form.locator("[data-testid='stBaseButton-primaryFormSubmit']").click()
