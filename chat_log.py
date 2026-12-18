@@ -171,7 +171,8 @@ DURATION_COLUMNS = {"pre": "pre_seconds", "chat": "chat_seconds", "post": "post_
 SURVEY_PHASES = ("pre", "post")
 
 # config のキー → chat_sessions の列（config["illustration"] と config["methods"] は別に扱う）
-SESSION_COLUMNS = ["participant_id", "condition", "condition_name", "started_on", "experiment_version", "max_turns",
+SESSION_COLUMNS = ["participant_id", "condition", "condition_name", "started_on", "experiment_version", "is_demo",
+                   "max_turns",
                    "git_commit", "git_branch", "git_dirty", "model", "temperature", "system_prompt",
                    "user_prompt_template"]
 # config["illustration"] のキー → chat_sessions の列
@@ -461,8 +462,9 @@ def load_image(session_id, image_file):
     return store().load_image(session_id, image_file)
 
 
-def create_participant(condition, experiment_version):
-    """同意した参加者を、ランダムな匿名 ID で作って返す。氏名・メールアドレス・時刻は持たない"""
+def create_participant(condition, experiment_version, is_demo=False):
+    """同意した参加者を、ランダムな匿名 ID で作って返す。氏名・メールアドレス・時刻は持たない。
+    is_demo は、負荷テストなどの本物の参加者ではない記録か"""
     participant = {
         "id": str(uuid.uuid4()),
         "condition": condition,
@@ -473,6 +475,7 @@ def create_participant(condition, experiment_version):
         "started_on": today(),
         "durations": {},
         "experiment_version": experiment_version,
+        "is_demo": is_demo,
     }
     store().insert_participant(participant)
     return participant
@@ -497,6 +500,7 @@ def list_turn_stats():
     return store().list_turn_stats()
 
 
-def condition_counts():
-    """群ごとの、割り当て済みの人数（途中でやめた人も含む）"""
-    return Counter(p["condition"] for p in list_participants())
+def condition_counts(is_demo=False):
+    """群ごとの、割り当て済みの人数（途中でやめた人も含む）。本物の参加者はデモを数えず、デモはデモだけを数える
+    （同じ Supabase に負荷テストの記録が残っていても、本物の参加者の割り当てが偏らないように）"""
+    return Counter(p["condition"] for p in list_participants() if p.get("is_demo", False) == is_demo)

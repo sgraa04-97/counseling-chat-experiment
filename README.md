@@ -330,11 +330,11 @@ CONFIRMATION_FORM_URL = "<参加確認フォームの URL>"
 
 環境変数 `LOAD_TEST_FAKE_LLM=1` のときだけ、返事とイラストが偽物になり、API を呼びません（[`load_test.py`](load_test.py)）。本物にかかるおおよその時間（返事5秒、イラストの判断4秒＋描画30秒）だけ待ってから、決まった文と、本物と同じ大きさの単色の画像を返します。待つ秒数は `LOAD_TEST_REPLY_SECONDS` / `LOAD_TEST_PLAN_SECONDS` / `LOAD_TEST_DRAW_SECONDS` で変えられます。画面・記録（Supabase への書き込みと画像のアップロード）は本物のまま動きます。
 
-偽物のときは、全画面の右上に「負荷テスト中」と赤く出し、記録の `experiment_version` を `load-test`、`model` / `image_model` を `fake-load-test` にします。**本番のアプリの Secrets には `LOAD_TEST_FAKE_LLM` を書かないでください。**
+偽物のときは、全画面の右上に「負荷テスト中」と赤く出し、記録の `is_demo` を `true`、`experiment_version` を `load-test`、`model` / `image_model` を `fake-load-test` にします。群の割り当てはデモの参加者だけで数え、閲覧サイトの「実験の結果」もデモを除いて出す（サイドバーの「デモの記録だけを見る」で切り替えられる）ので、同じ Supabase にデモの記録が残っていても、本物の参加者の割り当てと結果は変わりません。**本番のアプリの Secrets には `LOAD_TEST_FAKE_LLM` を書かないでください。**
 
 ### A. アプリ
 
-1. 開発用の Supabase プロジェクトに `schema.sql` を実行しておく（本番のプロジェクトは使わない）
+1. 開発用の Supabase プロジェクトに `schema.sql` を実行しておく（本番のプロジェクトは使わない）。`is_demo` の列が無いころに作ったプロジェクトでも、もう一度実行すれば列が足される
 2. Streamlit Community Cloud に、本番とは別のアプリを作る（同じリポジトリ・負荷テストのブランチ・`app.py`）。Secrets には開発用の Supabase と次を書き、Settings → Sharing で公開にする。`ASSIGN_CONDITIONS = "3"` にすると全員が一番重い群3になる
 
    ```toml
@@ -354,7 +354,7 @@ CONFIRMATION_FORM_URL = "<参加確認フォームの URL>"
 
 完了した人数、チャット1回の待ち時間（送信してから入力欄が戻るまで。偽物の待ち時間を引いた分がアプリと Supabase の遅れ）、画面ごとの待ち時間を出します。失敗した人は画面のスクリーンショットを、全員の詳細を JSON で `loadtest/results/` に保存します（git には入れない）。20人だと PC 側の Chrome も重くなるので、PC の CPU が張り付いていないかも見てください。
 
-終わったら、負荷テスト用のアプリを消し、開発用の Supabase で `delete from participants where experiment_version = 'load-test';` を実行して記録を消します（ストレージの画像は手で消す）。
+終わったら、負荷テスト用のアプリを消し、開発用の Supabase で `delete from participants where is_demo;` を実行して記録を消します（ストレージの画像は手で消す）。
 
 ### B. LLM と画像
 

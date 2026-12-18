@@ -124,13 +124,16 @@ def render():
         st.info("まだ参加者がいません。実験のアプリ（app.py）で同意すると、ここに出ます。")
         return
 
+    with st.sidebar:
+        show_demo = st.toggle("デモの記録だけを見る", help="負荷テストなどの、本物の参加者ではない記録（is_demo）")
+    frame = frame[frame["is_demo"].eq(show_demo)]
     versions = sorted(frame["experiment_version"].unique())
     with st.sidebar:
         chosen = st.multiselect("実施バージョン", versions, default=versions,
                                 help="experiment.py の EXPERIMENT_VERSION。途中でアプリを変えたときに分けて見る")
     frame = frame[frame["experiment_version"].isin(chosen)]
     if frame.empty:
-        st.info("選んだバージョンの参加者がいません")
+        st.info("選んだ条件の参加者がいません")
         return
     done = frame[frame["status"].eq("done")]
 

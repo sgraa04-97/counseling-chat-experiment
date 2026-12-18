@@ -92,8 +92,8 @@ def consent_page():
     _, center, _ = st.columns([1, 1, 1])
     if center.button("同意して始める", type="primary", disabled=not agreed, width="stretch"):
         # 割り当て済みの人数が一番少ない群に入れる
-        condition = experiment.assign_condition(chat_log.condition_counts())
-        participant = chat_log.create_participant(condition, experiment.EXPERIMENT_VERSION)
+        condition = experiment.assign_condition(chat_log.condition_counts(experiment.IS_DEMO))
+        participant = chat_log.create_participant(condition, experiment.EXPERIMENT_VERSION, experiment.IS_DEMO)
         st.session_state.participant = participant
         st.query_params["pid"] = participant["id"]
         st.rerun()

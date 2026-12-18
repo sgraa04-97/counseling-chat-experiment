@@ -30,7 +30,8 @@ def show_prompt(label, text):
 def show_config(config):
     """対話を始めたときの構成（群、モデル、システムプロンプトなど）"""
     if "condition" in config:
-        st.caption(f"{condition_label(config['condition'])} ／ {config['experiment_version']}")
+        st.caption(f"{condition_label(config['condition'])} ／ {config['experiment_version']}"
+                   + (" ／ デモ" if config.get("is_demo") else ""))
     st.caption(
         f"開始：{chat_log.session_date(config)} ／ ブランチ：{config['git_branch']} ／ "
         f"コミット：{config['git_commit']}{'（未コミットの変更あり）' if config['git_dirty'] else ''}"

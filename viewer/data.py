@@ -75,6 +75,7 @@ def participants_frame(participants, turn_stats):
             "段階": STATUS_NAMES.get(p["status"], p["status"]),
             "started_on": p["started_on"],
             "experiment_version": p["experiment_version"],
+            "is_demo": p.get("is_demo", False),
             "chat_session_id": p.get("chat_session_id"),
             "pre_seconds": durations.get("pre"),
             "chat_seconds": durations.get("chat"),

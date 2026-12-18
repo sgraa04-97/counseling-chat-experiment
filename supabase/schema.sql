@@ -16,6 +16,7 @@ create table if not exists participants (
   chat_session_id    text,                  -- chat_sessions.id（チャットに進んだ時点で入る）
   started_on         date not null,         -- 参加した日付（時刻は残さない）
   experiment_version text not null,         -- どのバージョンのアプリで実施したか（例：exp-1）
+  is_demo            boolean not null default false,  -- デモ（負荷テストなど、本物の参加者ではない）か
   pre_seconds        real,                  -- 事前アンケートにかかった秒数
   chat_seconds       real,                  -- チャットにかかった秒数（ターンごとに書き換える）
   post_seconds       real,                  -- 事後アンケートにかかった秒数
@@ -39,6 +40,7 @@ create table if not exists chat_sessions (
   condition_name                     text not null,
   started_on                         date not null,
   experiment_version                 text not null,
+  is_demo                            boolean not null default false,  -- デモ（負荷テストなど）か
   max_turns                          int  not null,
   git_commit                         text,
   git_branch                         text,
@@ -90,6 +92,10 @@ create table if not exists chat_turns (
   illustration_error        text,           -- 描けなかったときのエラー
   primary key (session_id, turn)
 );
+
+-- is_demo の列が無かったころに作ったテーブルに、列を足す（新しく作ったテーブルでは何もしない）
+alter table participants  add column if not exists is_demo boolean not null default false;
+alter table chat_sessions add column if not exists is_demo boolean not null default false;
 
 -- 相談の中身が入るので、RLS を有効にしてポリシーは作らない。
 -- publishable キー（旧 anon キー）では読み書きできず、secret キー（アプリの Secrets にだけ置く）でだけ扱える

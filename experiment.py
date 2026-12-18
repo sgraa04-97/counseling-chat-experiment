@@ -16,6 +16,10 @@ import visualizer
 # 負荷テストで応答を偽物にしているときは load-test にして、本番の記録と分ける
 EXPERIMENT_VERSION = "load-test" if agent.load_test.ENABLED else "exp-1"
 
+# デモ（負荷テストなど、本物の参加者ではない記録）か。participants と chat_sessions の is_demo に残す。
+# 群の割り当てと閲覧サイトの結果では、デモと本物を混ぜない
+IS_DEMO = agent.load_test.ENABLED
+
 
 class Condition(NamedTuple):
     name: str            # 記録と閲覧サイトに出す名前（参加者には見せない）
@@ -63,6 +67,7 @@ def condition_config(condition):
     c = CONDITIONS[condition]
     config = {
         "experiment_version": EXPERIMENT_VERSION,
+        "is_demo": IS_DEMO,
         "condition": condition,
         "condition_name": c.name,
         "max_turns": MAX_TURNS,
