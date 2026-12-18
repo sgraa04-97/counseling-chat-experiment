@@ -33,6 +33,16 @@ STEP_TIMEOUT = 180
 # アンケートのフォーム（チャットの入力欄もフォームなので、それは除く）
 SURVEY_FORM = "[data-testid='stForm']:not(.st-key-message_box *)"
 
+# アンケートのフォームの文字（ページが変わったかを見る）。入力中だけ出る「Press ⌘+Enter to submit form」の案内は除く。
+# 案内は送信ボタンを押すと消えるので、含めるとページが変わっていないのに変わったと見てしまう
+SURVEY_FORM_TEXT = """() => {
+    const form = document.querySelector('[data-testid="stForm"]:not(.st-key-message_box *)');
+    if (!form) return null;
+    const copy = form.cloneNode(true);
+    copy.querySelectorAll('[data-testid="InputInstructions"]').forEach(e => e.remove());
+    return copy.textContent;
+}"""
+
 
 def app_url(base):
     """Streamlit Community Cloud の URL は、アプリが iframe の中にあるので、中身を直接開く /~/+/ を付ける"""
@@ -63,18 +73,21 @@ async def answer_survey_pages(page, title, log):
             await checkboxes[0].click()
         for box in await form.locator("textarea:not([disabled])").all():
             await box.fill(SURVEY_TEXT)
-        before = await form.inner_text()
+            # 欄から外れて値を確定させる（すぐ送信すると、入れた文がアプリに届く前に送られ、未回答になることがある）
+            await box.blur()
+        await page.wait_for_timeout(300)
+        before = await page.evaluate(f"() => ({SURVEY_FORM_TEXT})()")
         start = time.monotonic()
         await form.locator("[data-testid='stBaseButton-primaryFormSubmit']").click()
         # 次のページ（または次の画面）に変わるか、答えが足りないと出るまで待つ
         await page.wait_for_function(
-            """([before, title]) => {
+            f"""([before, title]) => {{
                 const heading = [...document.querySelectorAll('h1')].some(h => h.innerText.includes(title));
-                const form = document.querySelector('[data-testid="stForm"]:not(.st-key-message_box *)');
+                const text = ({SURVEY_FORM_TEXT})();
                 const alert = [...document.querySelectorAll('[data-testid="stAlert"]')]
                     .some(a => a.innerText.includes('まだ答えていない') || a.innerText.includes('足りない'));
-                return !heading || (form && form.innerText !== before) || alert;
-            }""", arg=[before, title], timeout=STEP_TIMEOUT * 1000)
+                return !heading || (text !== null && text !== before) || alert;
+            }}""", arg=[before, title], timeout=STEP_TIMEOUT * 1000)
         await wait_app_idle(page)
         log.append({"step": f"{title} p{page_no}", "seconds": round(time.monotonic() - start, 2)})
         if not await page.get_by_role("heading", name=title).count():
