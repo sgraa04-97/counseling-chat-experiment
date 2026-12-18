@@ -259,6 +259,7 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
 | `load_test.py` | `LOAD_TEST_FAKE_LLM=1` のときに、返事とイラストを偽物にする設定（待つ秒数、偽物の文と画像） |
 | `loadtest/app_load.py` | A. 本物のブラウザを N 人分動かし、アプリを最初から最後まで通す |
 | `loadtest/llm_load.py` | B. 本物の LLM と画像の API に、N 人分の会話を同時に送る |
+| `loadtest/REPORT.md` | 負荷テストの結果の記録 |
 
 **プロンプト**
 
@@ -319,7 +320,7 @@ CONFIRMATION_FORM_URL = "<参加確認フォームの URL>"
 
 ## 負荷テスト
 
-実験の前に、同時に10〜20人が参加しても動くかを2つに分けて確かめます。
+実験の前に、同時に10〜20人が参加しても動くかを2つに分けて確かめます。結果は [`loadtest/REPORT.md`](loadtest/REPORT.md) に残します。
 
 | | 何を測るか | 相手 | 費用 |
 |---|---|---|---|
