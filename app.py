@@ -89,7 +89,7 @@ def consent_page():
     st.markdown(load_text("consent.md", max_turns=experiment.MAX_TURNS))
     agreed = st.checkbox("上の説明を読み、内容を理解したうえで、実験に参加することに同意します")
     _, center, _ = st.columns([1, 1, 1])
-    if center.button("同意して始める", type="primary", disabled=not agreed, width="stretch"):
+    if center.button("同意して実験に進む", type="primary", disabled=not agreed, width="stretch"):
         # 割り当て済みの人数が一番少ない群に入れる
         condition = experiment.assign_condition(chat_log.condition_counts())
         participant = chat_log.create_participant(condition, experiment.EXPERIMENT_VERSION)
@@ -102,7 +102,7 @@ def consent_page():
 
 def pre_page(participant):
     stage_seconds(participant)
-    answers = survey.show_survey(*survey.pre_page(), f"pre_{participant['id']}")
+    answers = survey.show_survey(*survey.pre_page(participant["condition"]), f"pre_{participant['id']}")
     if answers:
         session_id = chat_log.start_session(participant["id"], participant["condition"])
         advance(participant, "chat", pre_survey=answers, chat_session_id=session_id)
@@ -371,7 +371,7 @@ def chat_page(participant):
 
 def post_page(participant):
     stage_seconds(participant)
-    answers = survey.show_survey(*survey.post_page(), f"post_{participant['id']}")
+    answers = survey.show_survey(*survey.post_page(participant["condition"]), f"post_{participant['id']}")
     if answers:
         advance(participant, "done", post_survey=answers)
         st.rerun()
