@@ -11,8 +11,8 @@ texts/pre_survey.md・post_survey.md・chat.md・scale.md から読む（書き�
 - other_option … multi で、すぐ下に内容を書く欄を付ける選択肢（「その他」など。無ければ None）。内容は <key>_other に保存する
 - points / anchors … scale の段階数と、1点・最高点の選択肢
 - required … False なら答えなくても進める
-
-同じ大学の少人数から個人が特定されないよう、属性は幅を持たせて尋ねる（年齢は2歳刻みなど）。
+- required_if … (key, 選択肢)。同じページの key の質問でその選択肢を選んだときだけ必須にする（無ければ None）
+- conditions … その質問を出す群のリスト（全群に出すなら None）
 """
 
 import re
@@ -54,9 +54,11 @@ def _parse_item(title, lines, scale_labels):
     """「## 見出し [key]」1つ分を、項目の辞書にする"""
     lines = [line for line in lines if not line.lstrip().startswith(">")]
     form = next((line for line in lines if line.startswith("形式:")), None)
+    groups = next((line for line in lines if line.startswith("群:")), None)
+    required_if = next((line for line in lines if line.startswith("必須:")), None)
     body, options, in_options = [], [], False
     for line in lines:
-        if line is form:
+        if line is form or line is groups or line is required_if:
             continue
         if line.strip() == "選択肢:":
             in_options = True
@@ -77,7 +79,16 @@ def _parse_item(title, lines, scale_labels):
     form = re.sub(r"（任意）|（\d+〜\d+文字）", "", form).strip()
     if form not in TYPES:
         raise ValueError(f"知らない形式です（{'・'.join(TYPES)} のどれか）: {title} の「{form}」")
-    item = {"key": match[2], "label": match[1], "body": _text(body), "type": TYPES[form], "required": required}
+    item = {"key": match[2], "label": match[1], "body": _text(body), "type": TYPES[form], "required": required,
+            "required_if": None, "conditions": None}
+    if groups:
+        item["conditions"] = [int(g) for g in re.split(r"[,，、\s]+", groups[len("群:"):].strip()) if g]
+    if required_if:
+        # 「必須: change が「はい」のとき」…… change で「はい」を選んだときだけ必須
+        condition = re.fullmatch(r"必須:\s*([A-Za-z0-9_]+)\s*が「(.+)」のとき", required_if.strip())
+        if not condition or required:
+            raise ValueError(f"「必須: <key> が「<選択肢>」のとき」は、（任意）の質問にだけ書けます: {title}")
+        item["required_if"] = (condition[1], condition[2])
     if item["type"] == "scale":
         item.update(options=scale_labels, points=len(scale_labels), anchors=(scale_labels[-1], scale_labels[0]))
     elif item["type"] in ("choice", "multi"):
@@ -96,9 +107,10 @@ def _parse_item(title, lines, scale_labels):
     return item
 
 
-def _parse_page(lines, scale_labels):
+def _parse_page(lines, scale_labels, condition=None):
     """1つのアンケートを (一番上の文章, ページのリスト) にする。ページは項目のリスト。
-    「---」だけの行でページを分ける。2ページ目からは、最初の「## 」より前の文章をそのページの一番上に出す"""
+    「---」だけの行でページを分ける。2ページ目からは、最初の「## 」より前の文章をそのページの一番上に出す。
+    condition（群）を渡すと、「群:」でほかの群だけに出す質問を除く（None ならすべて残す）"""
     chunks = [[]]
     for line in lines:
         if line.strip() == "---":
@@ -118,6 +130,16 @@ def _parse_page(lines, scale_labels):
     duplicated = {k for k in keys if keys.count(k) > 1}
     if duplicated:
         raise ValueError(f"同じアンケートに同じ key の質問があります: {sorted(duplicated)}")
+    for page in pages:
+        choices = {item["key"]: item for item in page if item["type"] == "choice"}
+        for item in page:
+            if item.get("required_if"):
+                key, option = item["required_if"]
+                if key not in choices or option not in choices[key]["options"]:
+                    raise ValueError(f"「必須:」の質問は、同じページの「選択」の質問とその選択肢を指してください: {item['label']}")
+    if condition is not None:
+        pages = [[item for item in page if not item.get("conditions") or condition in item["conditions"]]
+                 for page in pages]
     return intro, pages
 
 
@@ -135,17 +157,18 @@ def scale_labels():
     return labels
 
 
-def load_page(file_name):
-    """アンケート（pre_survey.md / post_survey.md）を (一番上の文章, ページのリスト) にする"""
-    return _parse_page(_read(file_name), scale_labels())
+def load_page(file_name, condition=None):
+    """アンケート（pre_survey.md / post_survey.md）を (一番上の文章, ページのリスト) にする。
+    condition（群）を渡すと、その群に出す質問だけにする"""
+    return _parse_page(_read(file_name), scale_labels(), condition)
 
 
-def pre_page():
-    return load_page("pre_survey.md")
+def pre_page(condition=None):
+    return load_page("pre_survey.md", condition)
 
 
-def post_page():
-    return load_page("post_survey.md")
+def post_page(condition=None):
+    return load_page("post_survey.md", condition)
 
 
 def chat_intro(max_turns):
@@ -244,8 +267,14 @@ def _show_page(items, form_key, button_label):
     for item in questions:
         if others.get(item["key"]) and item["other_option"] not in (answers[item["key"]] or []):
             answers[item["key"]] = (answers[item["key"]] or []) + [item["other_option"]]
+    def required(item):
+        if item.get("required_if"):
+            key, option = item["required_if"]
+            return answers.get(key) == option
+        return item["required"]
+
     missing = [_short(item["body"]) or item["label"] for item in questions
-               if item["required"] and answers[item["key"]] is None]
+               if required(item) and answers[item["key"]] is None]
     if missing:
         st.error("まだ答えていない項目があります：\n\n" + "\n".join(f"- {label}" for label in missing))
         return None
