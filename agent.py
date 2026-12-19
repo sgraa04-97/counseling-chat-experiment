@@ -163,14 +163,17 @@ def respond(user_input, history):
     return reply
 
 
-# 実験のベースライン（群1）のシステムプロンプト。空にすると、システムプロンプトを付けずに呼ぶ
+# 実験のベースライン（群1）のシステムプロンプト。空にすると、システムプロンプトを付けずに呼ぶ。
+# {current_turn} は、呼ぶたびに今のターン数（1から）に置き換える（対話を15ターンで締めくくれるように）
 BASELINE_SYSTEM_PROMPT = load_prompt("baseline.md").strip()
 
 
 def respond_baseline(user_input, history):
     """ベースライン（群1）：ゴールの判断はせず、システムプロンプト（prompt/baseline.md）と会話履歴を
     そのままチャットメッセージとして LLM に送る。返り値は respond と同じ Reply（method と reason は空）"""
-    messages = [SystemMessage(BASELINE_SYSTEM_PROMPT)] if BASELINE_SYSTEM_PROMPT else []
+    current_turn = len(history.messages) // 2 + 1
+    system_prompt = BASELINE_SYSTEM_PROMPT.replace("{current_turn}", str(current_turn))
+    messages = [SystemMessage(system_prompt)] if system_prompt else []
     # additional_kwargs（ゴールなど）は API に送らないよう、本文だけのメッセージに作り直す
     messages += [HumanMessage(m.content) if m.type == "human" else AIMessage(m.content) for m in history.messages]
     messages.append(HumanMessage(user_input))
