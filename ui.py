@@ -1,4 +1,4 @@
-"""実験のアプリ（app.py）と開発者用の閲覧サイト（dev_viewer.py）で使う表示部品"""
+"""実験のアプリ（app.py）と研究者用の閲覧サイト（dev_viewer.py）で使う表示部品"""
 
 import hmac
 import os

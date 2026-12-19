@@ -46,17 +46,31 @@ CONFIRMATION_FORM_URL=<参加確認フォームの URL>
 |---|---|
 | 実験のアプリを開く（8501 番） | `uv run streamlit run app.py` |
 | 特定の群で試す | `ASSIGN_CONDITIONS=3 uv run streamlit run app.py` |
-| 記録を読み返す（8502 番） | `uv run streamlit run dev_viewer.py --server.port 8502` |
+| 実験の結果と記録を見る（8502 番） | `uv run streamlit run dev_viewer.py --server.port 8502` |
 | ターミナルで群2・群3の応答と会話する（記録しない） | `uv run python agent.py` |
 
-### 開発者用の閲覧サイト
+### 研究者用の閲覧サイト
 
-記録は、実験のアプリとは別のサイト（`dev_viewer.py`）で読み返します。相談の中身が見えるので、実験期間中はインターネットに公開せず、研究者の PC 上でだけ動かします。環境変数 `VIEWER_PASSWORD` を書くと、合言葉の入口が出ます。
+記録は、実験のアプリとは別のサイト（`dev_viewer.py`）で見ます。`.env` の `SUPABASE_URL` があれば Supabase から、無ければ `logs/app/` から読みます（サイドバーに、どちらを読んでいるかが出ます）。記録は60秒ごとに読み直し、サイドバーの「最新にする」ですぐ読み直せます。相談の中身が見えるので、実験期間中はインターネットに公開せず、研究者の PC 上でだけ動かします。環境変数 `VIEWER_PASSWORD` を書くと、合言葉の入口が出ます。
 
-- サイドバーの上：群ごと・段階ごとの参加者の人数（`done` が最後まで終えた人）。途中でやめた人の偏りを見て、追加募集を決めるのに使う
-- 対話を選ぶと（新しい日付順。「一覧を更新」で読み直す）：その対話を始めたときの構成（群、コミット、モデル、システムプロンプト）、参加者のアンケートの回答と各段階の秒数、ターンごとに次の内容
-  - 左：相談者の発言と応答、目指すゴールと変更の根拠（参加者には見せていない）、応答にかかった秒数、応答 LLM に送ったプロンプトと出力
-  - 右：そのターンでイラストに取りかかったときは、描いた絵（または「描き直さないと判断した」「描けなかった」）、判断と描画にかかった秒数、それぞれのプロンプト
+**実験の結果**（`viewer/results.py`）：サイドバーの「実施バージョン」で、見る参加者を絞れます。
+
+| 欄 | 中身 |
+|---|---|
+| 参加状況 | 同意した人・最後まで終えた人・終えていない人の数と、終えた割合。群ごとの、いま止まっている段階の人数（途中でやめた人の偏りを見て、追加募集を決めるのに使う） |
+| 分析用の CSV | 参加者1人 = 1行（匿名 ID、群、段階、各段階の秒数、アンケートの回答、チャットの集計）。相談の本文は含まない |
+| アンケート（評定） | 項目ごとに、群ごとの1人1点と平均±標準偏差。事前と事後の両方で尋ねた項目は、変化（事後 − 事前）も出す |
+| 属性 | 群ごとの人数の表 |
+| チャット | やりとりの回数、チャットにかかった時間、応答を待った時間、1回の発言の文字数 |
+| 自由記述 | 群ごとの回答の一覧 |
+| 記録の状態 | 群ごとの、ゴール名を読めなかった応答、描けなかったイラスト、リロードして再開した人の数 |
+
+アンケートとチャットの集計は、最後まで終えた人だけで行います。ここでは平均と標準偏差を見るだけで、検定はしません（分析は CSV を使って別に行います）。点にマウスを乗せると値が、平均の印に乗せると平均・標準偏差・人数が出ます。
+
+**対話の記録**（`viewer/transcripts.py`）：サイドバーで群を絞り、対話を選ぶと（新しい日付順）、その対話を始めたときの構成（群、コミット、モデル、システムプロンプト）、参加者のアンケートの回答と各段階の秒数、ターンごとに次の内容が出ます。
+
+- 左：相談者の発言と応答、目指すゴールと変更の根拠（参加者には見せていない）、応答にかかった秒数、応答 LLM に送ったプロンプトと出力
+- 右：そのターンでイラストに取りかかったときは、描いた絵（または「描き直さないと判断した」「描けなかった」）、判断と描画にかかった秒数、それぞれのプロンプト
 
 ## 実験の流れ
 
@@ -121,11 +135,15 @@ CONFIRMATION_FORM_URL=<参加確認フォームの URL>
 
 記録は `chat_log.py` が書きます。保存先は、`SUPABASE_URL` があれば Supabase、無ければローカルの `logs/app/` です。どのテーブルにも氏名・メールアドレス・学籍番号・時刻は入れません。
 
+Supabase では、1つの列には1つの情報だけを入れます（jsonb のように、複数の項目を1つの列にまとめません）。個数が決まらないもの（アンケートの回答、ゴールの一覧）は、別のテーブルに1行ずつ入れます。列の意味は [`supabase/schema.sql`](supabase/schema.sql) のコメントにあります。
+
 | 記録 | 作るとき | 中身 |
 |---|---|---|
-| `participants` | 同意したとき | 匿名 ID、群、段階（`status`）、事前・事後アンケートの回答、チャットの記録の ID、参加した日付、各段階にかかった秒数（`durations`）、実施バージョン |
-| `chat_sessions` | 事前アンケートを終えてチャットに進んだとき | 対話を始めたときの構成（群、コミット、モデル、プロンプト全文、群3ではイラストの設定） |
-| `chat_turns` | ターンが終わるたび | 1行 = 1ターン（下の表） |
+| `participants` | 同意したとき | 1行 = 1人。匿名 ID、群、段階（`status`）、チャットの記録の ID、参加した日付、実施バージョン、各段階にかかった秒数（`pre_seconds` / `chat_seconds` / `post_seconds`）、再開した回数（`resumed_count`） |
+| `survey_answers` | 事前・事後アンケートを送信したとき | 1行 = 1つの回答。参加者、事前か事後か（`phase`）、設問の key（`question`）、回答（`answer`。5段階は点、選択は選んだ選択肢、自由記述は本文）。複数選択は選んだ選択肢ごとに1行 |
+| `chat_sessions` | 事前アンケートを終えてチャットに進んだとき | 1行 = 1つの対話。対話を始めたときの構成（群、コミット、モデル、プロンプト全文、群3ではイラストの設定）を1項目1列で |
+| `session_methods` | 同上（群2・群3） | 1行 = 1つのゴール。その対話で使ったゴール名と説明 |
+| `chat_turns` | ターンが終わるたび | 1行 = 1ターン（下の表）を1項目1列で |
 | `chat-images`（ストレージ） | 群3でイラストを描き直したとき | `<セッション ID>/turnNN.png` |
 
 | `chat_turns` の中身 | |
@@ -133,12 +151,12 @@ CONFIRMATION_FORM_URL=<参加確認フォームの URL>
 | 毎ターン | 相談者の発言（メールアドレスと電話番号は伏せ字）、応答、ゴール、変更の根拠、既定値に倒れたか（群1では空）、チャット開始からの経過秒数、応答 LLM に送ったプロンプトと出力（補正する前）、応答にかかった秒数 |
 | イラストに取りかかったターン | 描き直したか、指示文を作るためのプロンプト、画像モデルに渡したプロンプト、画像ファイル名、判断と描画それぞれにかかった秒数、描けなかったときはそのエラー |
 
-ローカルに保存するときは、次の形になります。`logs/app/` には相談の中身が入るので、`.gitignore` に入れて GitHub には上げません。
+アプリと閲覧サイトの中では、保存先がどちらでも下のローカルの記録と同じ形で扱います（Supabase との読み書きのときに `chat_log.py` の `SupabaseStore` が変換します）。ローカルに保存するときは、次の形になります。`logs/app/` には相談の中身が入るので、`.gitignore` に入れて GitHub には上げません。
 
 ```
-logs/app/participants/<匿名 ID>.json … participants の1行
+logs/app/participants/<匿名 ID>.json … participants の1行と、その人の survey_answers
 logs/app/<セッション ID>/
-  config.json        … chat_sessions の config
+  config.json        … chat_sessions の1行と、その対話の session_methods
   turns.jsonl        … chat_turns（1行 = 1ターン）
   images/turnNN.png  … chat-images
 ```
@@ -147,7 +165,7 @@ logs/app/<セッション ID>/
 
 - アプリには氏名・メールアドレス・学籍番号を入力させない。メールアドレスは、終了画面からリンクする別のフォームで完了コードと一緒に集める。完了コードは全員共通にする（1人ずつ違うコードにすると、コードから匿名 ID をたどれてしまう）
 - 参加者の発言と自由記述は、メールアドレスと電話番号の形をした文字列を伏せ字にしてから LLM に送り、保存する（`privacy.py`）。実名や学校名は機械的には見分けられないので、画面の注意書きで「書かないでください」と伝える
-- 時刻は残さず、日付と経過秒数だけを残す。セッション ID も日時を含まないランダムな16文字。各段階の秒数（`durations`）は、リロードした場合はその前後の空白を数えず、再開した回数を `resumed` に残す
+- 時刻は残さず、日付と経過秒数だけを残す。セッション ID も日時を含まないランダムな16文字。各段階の秒数（`pre_seconds` など）は、リロードした場合はその前後の空白を数えず、再開した回数を `resumed_count` に残す
 - 相談内容と LLM の出力を `print` しない。例外はすべて `app.py` で捕まえ、ログには種類だけを出す（`log_error`）。Streamlit に例外を渡すと、メッセージとトレースバックがそのままログに出るため（データベースのエラーには保存しようとした行の中身が、応答の検証エラーには LLM の出力が入ることがある）。`app.py` に例外を捕まえない処理を足さないでください
 - ターンを記録できなかったときは、そのターンを画面からも消し、参加者に送り直してもらう（画面と記録を食い違わせない）
 - 想定外のエラーでも、参加者の画面には一般的なメッセージだけを出す（`.streamlit/config.toml` の `client.showErrorDetails = "none"`）。この設定は画面に出すものを絞るだけで、詳しい内容はログ側に出るので、ログの対策は上の `log_error` で行う
@@ -227,10 +245,23 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
 | `survey.py` | `texts/` のアンケートとチャットのファイルを読んで、項目と画面の文章にする。フォームでの表示 |
 | `privacy.py` | メールアドレスと電話番号を伏せ字にする |
 | `chat_log.py` | 参加者と対話を記録し、読み返すための読み込みもする。保存先は Supabase かローカルのファイル（`logs/app/`） |
-| `dev_viewer.py` | 開発者用の閲覧サイト |
+| `dev_viewer.py` | 研究者用の閲覧サイトの入口（合言葉、記録の読み直し、ページの切り替え） |
+| `viewer/data.py` | 閲覧サイトのデータ。記録を読み（60秒ためておく）、参加者1人 = 1行の集計の表にする |
+| `viewer/results.py` | 実験の結果のページ |
+| `viewer/transcripts.py` | 対話の記録のページ |
+| `viewer/charts.py` | 実験の結果のグラフ（群の色、1人1点と平均±標準偏差） |
 | `ui.py` | アプリと閲覧サイトで使う表示部品（画面の文章の読み込み、イラストの列の固定、合言葉の入口） |
 | `texts/` | 画面に出す文章（同意の説明 `consent.md`、事前アンケート `pre_survey.md`、チャット `chat.md`、事後アンケート `post_survey.md`、5段階の選択肢 `scale.md`） |
 | `.streamlit/config.toml` | Streamlit の設定（エラーの詳細を画面に出さない） |
+
+**負荷テスト**
+
+| パス | 内容 |
+|---|---|
+| `load_test.py` | `LOAD_TEST_FAKE_LLM=1` のときに、返事とイラストを偽物にする設定（待つ秒数、偽物の文と画像） |
+| `loadtest/app_load.py` | A. 本物のブラウザを N 人分動かし、アプリを最初から最後まで通す |
+| `loadtest/llm_load.py` | B. 本物の LLM と画像の API に、N 人分の会話を同時に送る |
+| `loadtest/REPORT.md` | 負荷テストの結果の記録 |
 
 **プロンプト**
 
@@ -246,8 +277,8 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
 
 | パス | 内容 |
 |---|---|
-| `supabase/schema.sql` | テーブル（`participants` / `chat_sessions` / `chat_turns`）と非公開バケット（`chat-images`）を作る SQL（新しいプロジェクト用） |
-| `supabase/migrate_to_experiment.sql` | 実験前（v2）から使っているプロジェクトを、実験のアプリで使えるようにする SQL |
+| `supabase/schema.sql` | テーブル（`participants` / `survey_answers` / `chat_sessions` / `session_methods` / `chat_turns`）と非公開バケット（`chat-images`）を作る SQL（新しいプロジェクト用） |
+| `supabase/drop_tables.sql` | 記録のテーブルをすべて消す SQL（前の形のテーブルを作り直すときの開発用） |
 
 ## Supabase を用意する
 
@@ -257,13 +288,13 @@ LLM は LiteLLM プロキシ経由で、OpenAI 互換の API として呼び出�
    - Enable Data API：ON（アプリはこの API で読み書きする）
    - Grant API access to new tables automatically：OFF（必要な権限は `schema.sql` で secret キーにだけ付ける）
    - Enable RLS on new tables automatically：ON
-2. SQL Editor で [`supabase/schema.sql`](supabase/schema.sql) を実行する。実験前から使っているプロジェクトには、代わりに [`supabase/migrate_to_experiment.sql`](supabase/migrate_to_experiment.sql) を実行する
+2. SQL Editor で [`supabase/schema.sql`](supabase/schema.sql) を実行する。前の形（アンケートの回答などを jsonb の列にまとめていた形）のテーブルがあるプロジェクトでは、先に [`supabase/drop_tables.sql`](supabase/drop_tables.sql) を実行してテーブルを消す（中の記録も消える。本番の実験を始めた後は実行しない）
 3. Project Settings → API Keys の「Publishable and secret API keys」タブで secret キー（`sb_secret_…`）を作ってコピーし、Project URL（`https://<プロジェクト ID>.supabase.co`）も控える
 4. ダッシュボードにログインできるのは研究者だけにし、二段階認証を設定する
 
 テーブルは RLS を有効にしてポリシーを作っていないので、publishable キー（旧 `anon` キー）では読めません。secret キーはすべてのデータを読み書きできるので、アプリの Secrets と研究者の `.env` 以外には置かないでください。
 
-テストで作った参加者は、`participants` の行を消すと、ひも付いた `chat_sessions` と `chat_turns` も一緒に消えます。ストレージの画像は自動では消えないので、手で消してください。
+テストで作った参加者は、`participants` の行を消すと、ひも付いた `survey_answers`・`chat_sessions`・`session_methods`・`chat_turns` も一緒に消えます。ストレージの画像は自動では消えないので、手で消してください。
 
 ## Streamlit Community Cloud にデプロイする
 
@@ -288,6 +319,56 @@ CONFIRMATION_FORM_URL = "<参加確認フォームの URL>"
 - 合言葉の入口が無いので、URL を知っていれば誰でも始められ、LLM・画像生成の料金を使えます。URL は参加者にだけ送ってください
 - アプリは国外のサーバで動き、標準出力・エラー出力（`print` や捕まえていない例外）が管理画面のログに残ります。ログの保持期間と運営側がどこまで見られるかは Streamlit（Snowflake）の規約で確認し、倫理審査の書類と同意書に「アプリは国外のサーバで動くが、保存は国内の Supabase だけ」と書いてください
 - しばらく使われないアプリはスリープし、次に開いた人は起動を少し待ちます
+
+## 負荷テスト
+
+実験の前に、同時に10〜20人が参加しても動くかを2つに分けて確かめます。結果は [`loadtest/REPORT.md`](loadtest/REPORT.md) に残します。
+
+| | 何を測るか | 相手 | 費用 |
+|---|---|---|---|
+| A. アプリ（`loadtest/app_load.py`） | Streamlit Community Cloud のアプリが何人まで耐えるか。本物のブラウザを N 人分動かし、同意から終了の画面までを通す | 負荷テスト用に別に作ったアプリ（応答とイラストは偽物） | かからない |
+| B. LLM と画像（`loadtest/llm_load.py`） | LiteLLM プロキシの返事とイラストが、同時に何人分まで返ってくるか（待ち時間と 429 などの失敗） | 本物の API（アプリは通さない） | かかる |
+
+### 偽物の応答とイラスト
+
+環境変数 `LOAD_TEST_FAKE_LLM=1` のときだけ、返事とイラストが偽物になり、API を呼びません（[`load_test.py`](load_test.py)）。本物にかかるおおよその時間（返事5秒、イラストの判断4秒＋描画30秒）だけ待ってから、決まった文と、本物と同じ大きさの単色の画像を返します。待つ秒数は `LOAD_TEST_REPLY_SECONDS` / `LOAD_TEST_PLAN_SECONDS` / `LOAD_TEST_DRAW_SECONDS` で変えられます。画面・記録（Supabase への書き込みと画像のアップロード）は本物のまま動きます。
+
+偽物のときは、全画面の右上に「負荷テスト中」と赤く出し、記録の `is_demo` を `true`、`experiment_version` を `load-test`、`model` / `image_model` を `fake-load-test` にします。群の割り当てはデモの参加者だけで数え、閲覧サイトの「実験の結果」もデモを除いて出す（サイドバーの「デモの記録だけを見る」で切り替えられる）ので、同じ Supabase にデモの記録が残っていても、本物の参加者の割り当てと結果は変わりません。**本番のアプリの Secrets には `LOAD_TEST_FAKE_LLM` を書かないでください。**
+
+### A. アプリ
+
+1. 開発用の Supabase プロジェクトに `schema.sql` を実行しておく（本番のプロジェクトは使わない）。`is_demo` の列が無いころに作ったプロジェクトでも、もう一度実行すれば列が足される
+2. Streamlit Community Cloud に、本番とは別のアプリを作る（同じリポジトリ・負荷テストのブランチ・`app.py`）。Secrets には開発用の Supabase と次を書き、Settings → Sharing で公開にする。`ASSIGN_CONDITIONS = "3"` にすると全員が一番重い群3になる
+
+   ```toml
+   LOAD_TEST_FAKE_LLM = "1"
+   ASSIGN_CONDITIONS = "3"
+   SUPABASE_URL = "https://<開発用プロジェクト ID>.supabase.co"
+   SUPABASE_SECRET_KEY = "<開発用の secret キー>"
+   ```
+
+3. 研究者の PC から、人数を増やしながら実行する（Chrome を使う）
+
+   ```bash
+   uv run --no-project --with playwright python loadtest/app_load.py https://<負荷テスト用>.streamlit.app --users 2 --headed  # まず動きを見る
+   uv run --no-project --with playwright python loadtest/app_load.py https://<負荷テスト用>.streamlit.app --users 10
+   uv run --no-project --with playwright python loadtest/app_load.py https://<負荷テスト用>.streamlit.app --users 20
+   ```
+
+完了した人数、チャット1回の待ち時間（送信してから入力欄が戻るまで。偽物の待ち時間を引いた分がアプリと Supabase の遅れ）、画面ごとの待ち時間を出します。失敗した人は画面のスクリーンショットを、全員の詳細を JSON で `loadtest/results/` に保存します（git には入れない）。20人だと PC 側の Chrome も重くなるので、PC の CPU が張り付いていないかも見てください。
+
+終わったら、負荷テスト用のアプリを消し、開発用の Supabase で `delete from participants where is_demo;` を実行して記録を消します（ストレージの画像は手で消す）。
+
+### B. LLM と画像
+
+`.env` の LiteLLM の接続先に、アプリと同じ関数（`agent.respond` と `visualizer.update_illustration`）で、N 人分の会話を同時に送ります。1人あたり `--turns` 回（既定3回）送り、3回目に返事と並行してイラストを描きます（群3と同じ形）。始める前に API を呼ぶ回数を表示し、確認を求めます。
+
+```bash
+uv run python loadtest/llm_load.py --users 10   # 返事30回、イラストの判断10回、画像の生成 最大10回
+uv run python loadtest/llm_load.py --users 20   # 返事60回、イラストの判断20回、画像の生成 最大20回
+```
+
+返事とイラストそれぞれの成功数、待ち時間（中央値・最大）、失敗の種類（429・時間切れ・その他）を出します。429 が出る人数が、プロキシかその先の API の上限です。
 
 ## ブランチとコミットのルール
 

@@ -24,6 +24,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 import chat_log
 import experiment
+import load_test
 import survey
 import visualizer
 from privacy import mask
@@ -91,8 +92,8 @@ def consent_page():
     _, center, _ = st.columns([1, 1, 1])
     if center.button("同意して実験に進む", type="primary", disabled=not agreed, width="stretch"):
         # 割り当て済みの人数が一番少ない群に入れる
-        condition = experiment.assign_condition(chat_log.condition_counts())
-        participant = chat_log.create_participant(condition, experiment.EXPERIMENT_VERSION)
+        condition = experiment.assign_condition(chat_log.condition_counts(experiment.IS_DEMO))
+        participant = chat_log.create_participant(condition, experiment.EXPERIMENT_VERSION, experiment.IS_DEMO)
         st.session_state.participant = participant
         st.query_params["pid"] = participant["id"]
         st.rerun()
@@ -222,8 +223,10 @@ def show_finish_button(participant, n_turns):
     if st.session_state.pop("finish_error", False):
         st.error("うまく処理できませんでした。お手数ですが、もう一度「事後アンケートに進む」を押してください。")
     if n_turns >= experiment.MAX_TURNS:
-        st.success("チャットは終わりです。お疲れさまでした。")
-        st.button("事後アンケートに進む", type="primary", on_click=finish_chat, args=(participant,))
+        # 画面の高さに収まるよう、ボタンと知らせは1行に並べる
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.button("事後アンケートに進む", type="primary", on_click=finish_chat, args=(participant,))
+            st.markdown("チャットは終わりです。お疲れさまでした。")
     else:
         st.caption(f"あと{experiment.MAX_TURNS - n_turns}回やりとりすると、チャットが終わります")
 
@@ -233,19 +236,27 @@ def message_box(form_slot, waiting_area, closed):
     Enter は改行で、送信は「送信」ボタンか ⌘+Enter（Windows は Ctrl+Enter）。日本語の変換を確定する Enter で送られないようにする。
     送信されたら、返事とイラストがそろって記録を書き終える（このスクリプトの実行が終わる）まで、押せない入力欄に差し替える。
     待つ間にもう一度送信されると実行がやり直され、このターンの記録が失われるため。
-    差し替えは、フォームを入れた form_slot（st.empty）を空にして、押せない入力欄を waiting_area に出す形にする
-    （st.empty の中身を、中に複数の要素がある入れ物に置き換えると、ブラウザ側の Streamlit がエラーで止まり画面が真っ白になる）"""
+    差し替えは、フォームを入れた form_slot（st.empty）を空にして、押せない入力欄を waiting_area（st.empty）に出す形にする
+    （フォームの入った st.empty の中身を、中に複数の要素がある入れ物に置き換えると、ブラウザ側の Streamlit がエラーで止まり画面が真っ白になる）。
+    waiting_area はフォームを描いた直後に毎回空にする。空にしないと、前の実行で出した押せない入力欄が、
+    この実行が終わるまで（群3ではイラストを出し終えるまで）フォームの下に残り、入力欄が2つ並んで見える"""
     placeholder = "チャットは終わりです" if closed else "メッセージを入力（Enter で改行）"
-    with form_slot.form("message_form", clear_on_submit=True, border=False):
+    # 送った文章を入力欄から消す。送信中は入力欄を画面から外すので、フォームの clear_on_submit では消えず、
+    # 描き直したときに前の文章が戻ってしまう。そのため、描く前に中身を空にしておく
+    if st.session_state.pop("message_sent", False):
+        st.session_state.message_text = ""
+    with form_slot.form("message_form", border=False):
         text = st.text_area("メッセージ", placeholder=placeholder, height=80, disabled=closed,
                             label_visibility="collapsed", key="message_text")
         with st.container(horizontal=True, horizontal_alignment="right"):
             sent = st.form_submit_button("送信", type="primary", disabled=closed)
+    waiting_area.empty()
     text = (text or "").strip()
     if not (sent and text):
         return None
+    st.session_state.message_sent = True
     form_slot.empty()
-    with waiting_area:
+    with waiting_area.container():
         st.text_area("メッセージ", placeholder="返事を待っています…", height=80, disabled=True,
                      label_visibility="collapsed", key="message_text_waiting")
         with st.container(horizontal=True, horizontal_alignment="right"):
@@ -294,7 +305,7 @@ def chat_page(participant):
         messages_area = st.container(height=480, autoscroll=True, key="messages")
         with st.container(key="message_box"):
             form_slot = st.empty()
-            waiting_area = st.container()
+            waiting_area = st.empty()
         # 終了ボタンの場所。実行し直すたびにいったん空にし、応答とイラストがそろって記録を書き終えてから出す
         # （応答を待つ間に押されて実行がやり直され、このターンの記録が失われるのを防ぐ）
         with st.container(key="finish_box"):
@@ -398,6 +409,11 @@ try:
     in_chat = participant is not None and participant["status"] == "chat"
     st.set_page_config(page_title="悩み相談チャットの実験", layout="wide" if in_chat else "centered")
     hide_header()
+    if load_test.ENABLED:
+        # 本番で誤って偽物のまま動かしていても気付けるよう、どの画面にも出す（レイアウトを崩さないよう右上に重ねる）
+        st.markdown('<div style="position:fixed;top:0.5rem;right:0.5rem;z-index:999999;background:#d93025;color:#fff;'
+                    'padding:0.3rem 0.8rem;border-radius:0.4rem;font-weight:bold">負荷テスト中：応答とイラストは偽物です</div>',
+                    unsafe_allow_html=True)
     if not in_chat:
         widen_page()
     if participant is None:
