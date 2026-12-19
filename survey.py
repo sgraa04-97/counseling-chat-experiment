@@ -21,7 +21,7 @@ from pathlib import Path
 import streamlit as st
 
 from privacy import mask
-from ui import keep_line_breaks
+from ui import keep_line_breaks, phrases
 
 TEXTS_DIR = Path(__file__).parent / "texts"
 
@@ -199,28 +199,29 @@ def _short(text, length=40):
 def _ask(item, key, others):
     """1項目を表示して、今の回答（未回答なら None）を返す。質問文は上に Markdown で出し、入力欄の見出しは隠す。
     複数選択の「その他」の欄に書かれた内容は others[item["key"]] に入れる"""
-    st.markdown(item["body"])
+    st.markdown(phrases(item["body"]))
     label = dict(label=_short(item["body"]) or item["label"], key=key, label_visibility="collapsed")
     if item["type"] == "scale":
         # 上の選択肢ほど高い点で保存する
         scores = {item["points"] - i: option for i, option in enumerate(item["options"])}
-        return st.radio(options=list(scores), format_func=scores.get, index=None, horizontal=True, **label)
+        return st.radio(options=list(scores), format_func=lambda score: phrases(scores[score]), index=None,
+                        horizontal=True, **label)
     if item["type"] == "choice":
-        return st.radio(options=item["options"], index=None, **label)
+        return st.radio(options=item["options"], format_func=phrases, index=None, **label)
     if item["type"] == "multi":
         chosen = []
         for i, option in enumerate(item["options"]):
-            if st.checkbox(option, key=f"{key}_{i}"):
+            if st.checkbox(phrases(option), key=f"{key}_{i}"):
                 chosen.append(option)
             if option == item["other_option"]:
                 # フォームの中では、チェックしたときだけ欄を出すことができないので、いつも出しておく
                 others[item["key"]] = st.text_input(
                     f"{option}の内容", key=f"{key}_other", max_chars=200, label_visibility="collapsed",
-                    placeholder=f"「{option}」を選んだ方は、内容を書いてください").strip() or None
+                    placeholder=phrases(f"「{option}」を選んだ方は、内容を書いてください")).strip() or None
         return chosen or None
     if item["type"] == "text":
         if item["min_chars"]:
-            st.caption(f"{item['min_chars']}文字以上{item['max_chars']}文字以内で入力してください")
+            st.caption(phrases(f"{item['min_chars']}文字以上{item['max_chars']}文字以内で入力してください"))
         return st.text_area(max_chars=item["max_chars"], **label).strip() or None
     raise ValueError(f"知らない項目の種類です: {item['type']}")
 
@@ -232,9 +233,9 @@ def show_survey(intro, pages, state_key):
     progress = st.session_state.setdefault(state_key, {"page": 0, "answers": {}})
     page = progress["page"]
     lines = intro.splitlines()
-    st.markdown("\n".join(line for line in lines if line.startswith("# ")))
+    st.markdown(phrases("\n".join(line for line in lines if line.startswith("# "))))
     if page == 0:
-        st.markdown("\n".join(line for line in lines if not line.startswith("# ")))
+        st.markdown(phrases("\n".join(line for line in lines if not line.startswith("# "))))
     last = page == len(pages) - 1
     answers = _show_page(pages[page], f"{state_key}_{page}", "回答を送信して次へ" if last else "次へ")
     if answers is None:
@@ -254,13 +255,13 @@ def _show_page(items, form_key, button_label):
     with st.form(form_key):
         for item in items:
             if item["type"] == "note":
-                st.markdown(item["body"])
+                st.markdown(phrases(item["body"]))
             else:
                 answers[item["key"]] = _ask(item, f"{form_key}_{item['key']}", others)
             st.divider()
         # 先へ進むボタンは右に置く
         with st.container(horizontal=True, horizontal_alignment="right"):
-            submitted = st.form_submit_button(button_label, type="primary")
+            submitted = st.form_submit_button(phrases(button_label), type="primary")
     if not submitted:
         return None
     # 「その他」の内容が書いてあれば、チェックしていなくても「その他」を選んだことにする
@@ -276,12 +277,12 @@ def _show_page(items, form_key, button_label):
     missing = [_short(item["body"]) or item["label"] for item in questions
                if required(item) and answers[item["key"]] is None]
     if missing:
-        st.error("まだ答えていない項目があります：\n\n" + "\n".join(f"- {label}" for label in missing))
+        st.error(phrases("まだ答えていない項目があります：\n\n" + "\n".join(f"- {label}" for label in missing)))
         return None
     no_other = [item["other_option"] for item in questions if item["type"] == "multi" and item["other_option"]
                 in (answers[item["key"]] or []) and not others.get(item["key"])]
     if no_other:
-        st.error("\n".join(f"「{option}」を選んだ方は、内容を書いてください" for option in no_other))
+        st.error(phrases("\n".join(f"「{option}」を選んだ方は、内容を書いてください" for option in no_other)))
         return None
     too_short = [item["key"] for item in questions
                  if item["type"] == "text" and answers[item["key"]] and len(answers[item["key"]]) < item["min_chars"]]
@@ -290,7 +291,7 @@ def _show_page(items, form_key, button_label):
         selectors = ", ".join(f".st-key-{form_key}_{key} [data-baseweb='textarea']" for key in too_short)
         st.markdown(f"<style>{selectors} {{ border-color: #d93025 !important; background-color: #fdecea; }}</style>",
                     unsafe_allow_html=True)
-        st.error("文字数が足りない項目があります")
+        st.error(phrases("文字数が足りない項目があります"))
         return None
     # 自由記述にも連絡先が書かれうるので、保存する前に伏せ字にする
     text_keys = {item["key"] for item in questions if item["type"] == "text"}

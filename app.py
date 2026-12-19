@@ -28,7 +28,7 @@ import load_test
 import survey
 import visualizer
 from privacy import mask
-from ui import hide_header, load_text, pin_illustration_column, widen_page
+from ui import break_at_phrases, hide_header, load_text, phrases, pin_illustration_column, widen_page
 
 
 GENERIC_ERROR = "うまく処理できませんでした。お手数ですが、ページを再読み込みしてください。"
@@ -87,8 +87,8 @@ def advance(participant, next_status, **fields):
 # ---- 1. 説明と同意 ----
 
 def consent_page():
-    st.markdown(load_text("consent.md", max_turns=experiment.MAX_TURNS))
-    agreed = st.checkbox("上の説明を読み、内容を理解したうえで、実験に参加することに同意します")
+    st.markdown(phrases(load_text("consent.md", max_turns=experiment.MAX_TURNS)))
+    agreed = st.checkbox(phrases("上の説明を読み、内容を理解したうえで、実験に参加することに同意します"))
     _, center, _ = st.columns([1, 1, 1])
     if center.button("同意して実験に進む", type="primary", disabled=not agreed, width="stretch"):
         # 割り当て済みの人数が一番少ない群に入れる
@@ -161,9 +161,9 @@ def get_reply(condition, user_input, history):
             log_error("応答を作れませんでした", e)
         seconds = time.perf_counter() - start
     if reply:
-        st.write(reply.text)
+        st.write(phrases(reply.text))
     else:
-        st.error("うまく返事を作れませんでした。お手数ですが、もう一度送ってください。")
+        st.error(phrases("うまく返事を作れませんでした。お手数ですが、もう一度送ってください。"))
     return reply, seconds
 
 
@@ -180,11 +180,11 @@ def show_illustration(image_future):
             except Exception as e:
                 error = repr(e)
                 log_error("イラストを描けませんでした", e)
-                st.error("イラストを描けませんでした。前の絵のまま続けます。")
+                st.error(phrases("イラストを描けませんでした。前の絵のまま続けます。"))
     if st.session_state.illustration:
         st.image(st.session_state.illustration, width="stretch")
     else:
-        st.caption(f"{visualizer.ILLUSTRATION_EVERY}回話すごとに、ここにイラストが描かれます")
+        st.caption(phrases(f"{visualizer.ILLUSTRATION_EVERY}回話すごとに、ここにイラストが描かれます"))
     return illustration, error
 
 
@@ -221,14 +221,14 @@ def show_finish_button(participant, n_turns):
     """MAX_TURNS 回やりとりしたら「事後アンケートに進む」を出す。それまでは、あと何回かを出す。
     参加者が途中でチャットを終えることはできない"""
     if st.session_state.pop("finish_error", False):
-        st.error("うまく処理できませんでした。お手数ですが、もう一度「事後アンケートに進む」を押してください。")
+        st.error(phrases("うまく処理できませんでした。お手数ですが、もう一度「事後アンケートに進む」を押してください。"))
     if n_turns >= experiment.MAX_TURNS:
         # 画面の高さに収まるよう、ボタンと知らせは1行に並べる
         with st.container(horizontal=True, vertical_alignment="center"):
             st.button("事後アンケートに進む", type="primary", on_click=finish_chat, args=(participant,))
-            st.markdown("チャットは終わりです。お疲れさまでした。")
+            st.markdown(phrases("チャットは終わりです。お疲れさまでした。"))
     else:
-        st.caption(f"あと{experiment.MAX_TURNS - n_turns}回やりとりすると、チャットが終わります")
+        st.caption(phrases(f"あと{experiment.MAX_TURNS - n_turns}回やりとりすると、チャットが終わります"))
 
 
 def message_box(form_slot, waiting_area, closed):
@@ -295,8 +295,8 @@ def chat_page(participant):
     n_turns = sum(msg.type == "human" for msg in history.messages)
 
     pin_illustration_column()
-    st.markdown(survey.chat_intro(experiment.MAX_TURNS))
-    st.warning("実名や学校名、連絡先など、個人を特定できる情報は書かないでください。", icon=":material/info:")
+    st.markdown(phrases(survey.chat_intro(experiment.MAX_TURNS)))
+    st.warning(phrases("実名や学校名、連絡先など、個人を特定できる情報は書かないでください。"), icon=":material/info:")
 
     # チャットの列の幅は3群で同じにする（群1・群2はイラストの列を空けておく）
     chat_col, illustration_col = st.columns([3, 2])
@@ -327,19 +327,19 @@ def chat_page(participant):
     with messages_area:
         for msg in history.messages:
             with st.chat_message("user" if msg.type == "human" else "assistant"):
-                st.write(msg.content)
+                st.write(phrases(msg.content))
         # 前のターンで起きたことの知らせ（ターンの後に描き直すので、そのとき出したものはここで出し直す）
         for notice in st.session_state.pop("chat_notices", []):
-            st.error(notice)
+            st.error(phrases(notice))
         if user_input:
             with st.chat_message("user"):
-                st.write(user_input)
+                st.write(phrases(user_input))
             with st.chat_message("assistant"):
                 reply, reply_seconds = get_reply(condition, user_input, history)
             # イラストを描いている間は入力欄が使えないので、その理由を返事のすぐ下に出す（描き終わったら消す）
             wait_notice = st.empty()
             if image_future and reply:
-                wait_notice.info("振り返りのイラストを描いています。描き終わると、次のメッセージを送れます。",
+                wait_notice.info(phrases("振り返りのイラストを描いています。描き終わると、次のメッセージを送れます。"),
                                  icon=":material/palette:")
 
     # 返事を見せてから、並行して描いていたイラストを受け取って出す
@@ -391,13 +391,13 @@ def post_page(participant):
 # ---- 5. 終了 ----
 
 def done_page(participant):
-    st.title("ご協力ありがとうございました")
-    st.markdown("以上で実験は終わりです。下の完了コードを控えて、参加確認フォームに入力してください。")
+    st.title(phrases("ご協力ありがとうございました"))
+    st.markdown(phrases("以上で実験は終わりです。下の完了コードを控えて、参加確認フォームに入力してください。"))
     st.subheader("完了コード")
     st.code(experiment.COMPLETION_CODE or "（完了コードが設定されていません）", language=None)
     if experiment.CONFIRMATION_FORM_URL:
         st.link_button("参加確認フォームを開く", experiment.CONFIRMATION_FORM_URL, type="primary")
-    st.caption("参加確認フォームでお聞きするメールアドレスは、この実験の回答やチャットの内容とは結び付けずに管理します。")
+    st.caption(phrases("参加確認フォームでお聞きするメールアドレスは、この実験の回答やチャットの内容とは結び付けずに管理します。"))
 
 
 PAGES = {"pre": pre_page, "chat": chat_page, "post": post_page, "done": done_page}
@@ -409,6 +409,7 @@ try:
     in_chat = participant is not None and participant["status"] == "chat"
     st.set_page_config(page_title="悩み相談チャットの実験", layout="wide" if in_chat else "centered")
     hide_header()
+    break_at_phrases()
     if load_test.ENABLED:
         # 本番で誤って偽物のまま動かしていても気付けるよう、どの画面にも出す（レイアウトを崩さないよう右上に重ねる）
         st.markdown('<div style="position:fixed;top:0.5rem;right:0.5rem;z-index:999999;background:#d93025;color:#fff;'
@@ -422,4 +423,4 @@ try:
         PAGES[participant["status"]](participant)
 except Exception as e:
     log_error("処理を続けられませんでした", e)
-    st.error(GENERIC_ERROR)
+    st.error(phrases(GENERIC_ERROR))

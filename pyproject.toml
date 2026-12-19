@@ -5,6 +5,7 @@ description = "悩み相談チャットボットのユーザ実験アプリ"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "budoux>=0.11.0",
     "langchain>=1.4.0",
     "langchain-openai>=1.6.0",
     "python-dotenv>=1.2.2",

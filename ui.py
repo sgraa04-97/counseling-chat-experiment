@@ -1,9 +1,11 @@
 """実験のアプリ（app.py）と研究者用の閲覧サイト（dev_viewer.py）で使う表示部品"""
 
+import functools
 import hmac
 import os
 from pathlib import Path
 
+import budoux
 import streamlit as st
 
 
@@ -39,6 +41,36 @@ def load_text(file_name, **values):
     """texts/ にある画面の文章（Markdown）を読み、{名前} を values で埋める"""
     text = keep_line_breaks((TEXTS_DIR / file_name).read_text(encoding="utf-8"))
     return text.format(**values) if values else text
+
+
+_PHRASE_PARSER = budoux.load_default_japanese_parser()
+ZWSP = "\u200b"  # ゼロ幅スペース。見えないが、ここで改行してよいという印になる
+
+
+@functools.lru_cache(maxsize=2048)
+def phrases(text):
+    """画面に出す日本語の文の、文節の切れ目（BudouX で求める）にゼロ幅スペースを入れる。
+    break_at_phrases() の CSS と合わせて、行が単語の途中で折り返されず、文節の切れ目で折り返されるようにする。
+    画面に出す文字列にだけ使い、保存する値（回答・発言・選択肢）には使わない。
+    Markdown の記号（** や - など）を壊さないよう、前後がどちらも英数字・記号以外の文字のところにだけ入れる"""
+    if not text:
+        return text
+    chunks = _PHRASE_PARSER.parse(text)
+    out = chunks[0]
+    for chunk in chunks[1:]:
+        if not out[-1].isascii() and not chunk[0].isascii():
+            out += ZWSP
+        out += chunk
+    return out
+
+
+def break_at_phrases():
+    """日本語の行を、phrases() で入れた文節の切れ目でだけ折り返す（Safari・Chrome・Edge で同じように効く）。
+    1つの文節が行に収まらないときだけ、その途中で折り返す。入力欄の中はふつうの折り返しのままにする。
+    Streamlit は見出しや段落に word-break: break-word を直接付けているので、!important ですべての要素に付け直す"""
+    st.markdown("""<style>
+.stApp *:not(textarea):not(input) { word-break: keep-all !important; overflow-wrap: anywhere !important; }
+</style>""", unsafe_allow_html=True)
 
 
 def hide_header():
